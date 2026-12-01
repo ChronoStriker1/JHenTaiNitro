@@ -1,0 +1,125 @@
+import { Platform } from 'nitro-ui-core'
+import {
+  createBottomTabNavigator,
+  createStackNavigator,
+  NavigationContainer,
+} from 'nitro-ui-navigation'
+import exploreIcon from './assets/icons/explore.svg'
+import homeIcon from './assets/icons/home.svg'
+import { BrowseScreen } from './screens/BrowseScreen'
+import { DetailsScreen } from './screens/DetailsScreen'
+import { ReaderScreen } from './screens/ReaderScreen'
+import { SettingsScreen } from './screens/SettingsScreen'
+import { ShelfScreen } from './screens/ShelfScreen'
+
+const RootStack = createStackNavigator()
+const Tab = createBottomTabNavigator()
+const BrowseStack = createStackNavigator()
+const ShelfStack = createStackNavigator()
+const SettingsStack = createStackNavigator()
+
+function BrowseStackScreen() {
+  return (
+    <BrowseStack.Navigator>
+      <BrowseStack.Screen
+        name="BrowseFeed"
+        component={BrowseScreen}
+        options={{ title: 'JHenTai Nitro' }}
+      />
+      <BrowseStack.Screen
+        name="Details"
+        component={DetailsScreen}
+        options={({ route }: any) => ({
+          title: route.params?.gallery?.title ?? 'Gallery',
+        })}
+      />
+    </BrowseStack.Navigator>
+  )
+}
+
+function ShelfStackScreen() {
+  return (
+    <ShelfStack.Navigator>
+      <ShelfStack.Screen
+        name="ShelfHome"
+        component={ShelfScreen}
+        options={{ title: 'Shelf' }}
+      />
+      <ShelfStack.Screen
+        name="ShelfDetails"
+        component={DetailsScreen}
+        options={({ route }: any) => ({
+          title: route.params?.gallery?.title ?? 'Gallery',
+        })}
+      />
+    </ShelfStack.Navigator>
+  )
+}
+
+function SettingsStackScreen() {
+  return (
+    <SettingsStack.Navigator>
+      <SettingsStack.Screen
+        name="SettingsHome"
+        component={SettingsScreen}
+        options={{ title: 'Settings' }}
+      />
+    </SettingsStack.Navigator>
+  )
+}
+
+function MainTabs() {
+  return (
+    <Tab.Navigator>
+      <Tab.Screen
+        name="Browse"
+        component={BrowseStackScreen}
+        options={{
+          tabBarIcon: Platform.select({
+            ios: { sfSymbol: 'books.vertical.fill' },
+            android: homeIcon,
+          }),
+        }}
+      />
+      <Tab.Screen
+        name="Shelf"
+        component={ShelfStackScreen}
+        options={{
+          tabBarIcon: Platform.select({
+            ios: { sfSymbol: 'bookmark.fill' },
+            android: exploreIcon,
+          }),
+        }}
+      />
+      <Tab.Screen
+        name="Settings"
+        component={SettingsStackScreen}
+        options={{
+          tabBarIcon: Platform.select({
+            ios: { sfSymbol: 'gearshape.fill' },
+            android: exploreIcon,
+          }),
+        }}
+      />
+    </Tab.Navigator>
+  )
+}
+
+export function App() {
+  return (
+    <NavigationContainer>
+      <RootStack.Navigator>
+        <RootStack.Screen
+          name="MainTabs"
+          component={MainTabs}
+          options={{ headerShown: false }}
+        />
+        <RootStack.Screen
+          name="Reader"
+          component={ReaderScreen}
+          options={{ headerShown: false }}
+        />
+      </RootStack.Navigator>
+    </NavigationContainer>
+  )
+}

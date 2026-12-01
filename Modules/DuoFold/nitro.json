@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "duofold"
+  ],
+  "apple": {
+    "moduleName": "DuoFold"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "duofold"
+    ],
+    "cxxLibName": "DuoFold"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}
