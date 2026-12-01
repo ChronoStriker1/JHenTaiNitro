@@ -18,6 +18,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.2.2",
+          "buildVersion": "4",
+          "date": "2026-12-01T22:06:00Z",
+          "localizedDescription": "Apple-style Settings redesign, per-title Download & H@H, and dedicated multi-language Filters.\n\n- Redesigned Settings in native Apple iOS / iPadOS inset-grouped style with Master-Detail Split View on unfolded iPhone Duo (and clean push sub-pages on outer/portrait display), true iOS switches, hairline dividers, and Light/Dark support\n- Added per-title Download & H@H screen (via H@H / DL button on gallery details) showing live GP & Credits balance, Hentai@Home resolution queueing with preferred resolution indicator (★), Direct Archive (.zip) Original & Resample unlock with Safari/Files handoff, and gallery quick links\n- Added Downloads & H@H category in Settings (preferred H@H resolution, Direct Archive quality, original image download default, Safari handoff)\n- Moved Filters to a dedicated Apple inset-grouped screen to eliminate crowding/overlapping and added multi-select Languages (with Any to clear all selections, using E-Hentai's native ~language OR syntax) plus a compact active-filter summary bar on Browse",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.2.2/JHenTaiNitro-0.2.2.ipa",
+          "size": 16215323,
+          "sha256": "fa55266123b7fb57d68a2e66cb170824ac8929e27dc4d1698dda2a1701bdd2f3",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.2.1",
           "buildVersion": "3",
           "date": "2026-12-01T21:02:00Z",

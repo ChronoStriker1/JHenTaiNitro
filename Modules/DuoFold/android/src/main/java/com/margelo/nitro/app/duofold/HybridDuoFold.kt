@@ -106,6 +106,8 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun stopScrollEndObserver() {}
 
+  override fun openUrl(url: String) {}
+
   companion object : HybridDuoFoldSpec.Companion {
     override fun constructor() = HybridDuoFold()
   }

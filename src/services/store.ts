@@ -8,6 +8,7 @@ import {
 } from './duo'
 import {
   DEFAULT_SEARCH_FILTERS,
+  normalizeFilters,
   type FeedSource,
   type GallerySummary,
   type SearchFilters,
@@ -52,6 +53,11 @@ export interface AppSettings {
   showComments: boolean
   showAllComments: boolean
   showTagsOnList: boolean
+  // Downloads & H@H
+  downloadOriginalByDefault: boolean
+  preferredHHResolution: 'org' | '2400' | '1600' | '1280' | '980' | '780'
+  preferredArchiveQuality: 'original' | 'resample'
+  openUnlockedArchiveInSafari: boolean
 }
 
 interface StoreState {
@@ -89,6 +95,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showComments: true,
   showAllComments: false,
   showTagsOnList: true,
+  downloadOriginalByDefault: true,
+  preferredHHResolution: 'org',
+  preferredArchiveQuality: 'original',
+  openUnlockedArchiveInSafari: true,
 }
 
 function buildCookieHeader(s: AppSettings): string {
@@ -102,7 +112,7 @@ function buildCookieHeader(s: AppSettings): string {
 
 let state: StoreState = {
   settings: { ...DEFAULT_SETTINGS, ...nativeStorage.getJson<Partial<AppSettings>>('settings', {}) },
-  filters: { ...DEFAULT_SEARCH_FILTERS, ...nativeStorage.getJson<Partial<SearchFilters>>('filters', {}) },
+  filters: normalizeFilters(nativeStorage.getJson<Partial<SearchFilters> & { language?: string }>('filters', {})),
   history: nativeStorage.getJson<HistoryItem[]>('history', []),
   bookmarks: nativeStorage.getJson<GallerySummary[]>('bookmarks', []),
   readProgress: nativeStorage.getJson<Record<string, number>>('readProgress', {}),

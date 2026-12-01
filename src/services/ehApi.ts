@@ -35,10 +35,30 @@ export interface GalleryDetail extends GallerySummary {
   japaneseTitle?: string
   fileSize: string
   favoritedCount: string
+  archiveUrl?: string
   tagsByNamespace: Record<string, string[]>
   comments: GalleryComment[]
   thumbnails: GalleryPageThumb[]
   loadedThumbPages: number
+}
+
+export interface GalleryHHItem {
+  resolutionDesc: string
+  resolution?: string
+  size: string
+  cost: string
+}
+
+export interface GalleryArchiveInfo {
+  gpCount?: string
+  creditCount?: string
+  originalCost: string
+  originalSize: string
+  originalHint: string
+  resampleCost: string
+  resampleSize: string
+  resampleHint: string
+  hhItems: GalleryHHItem[]
 }
 
 export interface GalleryFeedResult {
@@ -76,7 +96,7 @@ export interface SearchFilters {
   includeCosplay: boolean
   includeAsianPorn: boolean
   includeMisc: boolean
-  language: string
+  languages: string[]
   minimumRating: number
   pageAtLeast: string
   pageAtMost: string
@@ -98,7 +118,7 @@ export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
   includeCosplay: true,
   includeAsianPorn: true,
   includeMisc: true,
-  language: '',
+  languages: [],
   minimumRating: 1,
   pageAtLeast: '',
   pageAtMost: '',
@@ -107,6 +127,18 @@ export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
   disableLanguageFilter: false,
   disableUploaderFilter: false,
   disableTagFilter: false,
+}
+
+export function normalizeFilters(raw?: Partial<SearchFilters> & { language?: string }): SearchFilters {
+  const merged: SearchFilters = { ...DEFAULT_SEARCH_FILTERS, ...(raw ?? {}) }
+  if (Array.isArray(raw?.languages)) {
+    merged.languages = Array.from(new Set(raw.languages.map((l) => String(l).trim()).filter(Boolean)))
+  } else if (raw?.language && raw.language.trim()) {
+    merged.languages = [raw.language.trim()]
+  } else {
+    merged.languages = []
+  }
+  return merged
 }
 
 export function computeFCats(f: SearchFilters): number {
@@ -127,7 +159,7 @@ export function computeFCats(f: SearchFilters): number {
 export function countActiveFilters(f: SearchFilters): number {
   let n = 0
   if (computeFCats(f) !== 0) n += 1
-  if (f.language.trim()) n += 1
+  if (Array.isArray(f.languages) && f.languages.length > 0) n += 1
   if (f.minimumRating > 1) n += 1
   if (f.pageAtLeast.trim() || f.pageAtMost.trim()) n += 1
   if (f.onlySearchExpunged) n += 1
@@ -205,12 +237,17 @@ export async function fetchFeed(params: {
   cookieHeader?: string
 }): Promise<GalleryFeedResult> {
   const origin = baseOrigin(Boolean(params.useEx))
-  const f = params.filters ?? DEFAULT_SEARCH_FILTERS
+  const f = normalizeFilters(params.filters)
   const hasFilters = countActiveFilters(f) > 0
   const rawQuery = params.search?.trim() ?? ''
   const fullSearchParts: string[] = []
   if (rawQuery) fullSearchParts.push(rawQuery)
-  if (f.language.trim()) fullSearchParts.push(`language:"${f.language.trim()}"`)
+  if (f.languages.length === 1) {
+    fullSearchParts.push(`language:"${f.languages[0]}"`)
+  } else if (f.languages.length > 1) {
+    // E-Hentai / ExHentai OR operator is `~` on each optional tag term
+    fullSearchParts.push(f.languages.map((l) => `~language:"${l}"`).join(' '))
+  }
   const fullSearch = fullSearchParts.join(' ').trim()
 
   let basePath: string
@@ -445,6 +482,9 @@ export function parseGalleryDetailHtml(
     html.match(/var\s+average_rating\s*=\s*([0-9.]+)/i)
   const rating = ratingMatch ? parseFloat(ratingMatch[1]) : 0
 
+  const archiveMatch = html.match(/(https:\/\/e[x-]hentai\.org\/archiver\.php\?[^'"\s)]+)/i)
+  const archiveUrl = archiveMatch ? decodeEntities(archiveMatch[1]) : undefined
+
   // Tags by namespace
   const tagsByNamespace: Record<string, string[]> = {}
   const flatTags: string[] = []
@@ -505,6 +545,7 @@ export function parseGalleryDetailHtml(
     language,
     fileSize,
     favoritedCount,
+    archiveUrl,
     tags: flatTags,
     tagsByNamespace,
     comments,
@@ -570,4 +611,150 @@ export async function resolveFullImageUrl(pageUrl: string, cookieHeader?: string
   const imageUrl = decodeEntities(match[1])
   resolvedImageUrlCache.set(pageUrl, imageUrl)
   return imageUrl
+}
+
+async function postFormHtml(
+  url: string,
+  form: Record<string, string>,
+  cookieHeader?: string,
+): Promise<string> {
+  const headers: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Content-Type': 'application/x-www-form-urlencoded',
+  }
+  const baseCookies = 'nw=1; sl=dm_2'
+  headers['Cookie'] = cookieHeader ? `${baseCookies}; ${cookieHeader}` : baseCookies
+  const body = Object.entries(form)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')
+
+  const res = await fetch(url, { method: 'POST', headers, body })
+  if (!res.ok) {
+    throw new Error(`Request failed (${res.status})`)
+  }
+  return res.text()
+}
+
+export async function fetchArchiveInfo(
+  archiveUrl: string,
+  cookieHeader?: string,
+): Promise<GalleryArchiveInfo> {
+  const html = await fetchHtml(archiveUrl, cookieHeader)
+
+  const gpMatch = html.match(/([\d,]+)\s*GP/i)
+  const creditMatch = html.match(/([\d,]+)\s*Credits/i)
+
+  // Parse Original & Resample archive blocks
+  const forms = Array.from(html.matchAll(/<form[^>]*method="post"[^>]*>([\s\S]*?)<\/form>/gi))
+  let originalCost = 'N/A'
+  let originalSize = 'N/A'
+  let originalHint = 'Download Original Archive'
+  let resampleCost = 'N/A'
+  let resampleSize = 'N/A'
+  let resampleHint = 'Download Resample Archive'
+
+  // E-Hentai archiver.php renders two side-by-side <div> blocks before the H@H table
+  const orgBlock = html.match(/Original Archive[\s\S]*?<\/form>/i)?.[0] ?? forms[0]?.[0] ?? ''
+  const resBlock = html.match(/Resample Archive[\s\S]*?<\/form>/i)?.[0] ?? forms[1]?.[0] ?? ''
+
+  const parseBlock = (blk: string) => {
+    const strongs = Array.from(blk.matchAll(/<strong>([\s\S]*?)<\/strong>/gi)).map((m) =>
+      stripTags(m[1]).trim(),
+    )
+    const valMatch = blk.match(/name="dlcheck"[^>]*value="([^"]+)"/i) ??
+      blk.match(/value="([^"]+)"[^>]*name="dlcheck"/i)
+    return {
+      cost: strongs[0] ?? 'N/A',
+      size: strongs[1] ?? 'N/A',
+      hint: valMatch ? decodeEntities(valMatch[1]) : '',
+    }
+  }
+
+  if (orgBlock) {
+    const o = parseBlock(orgBlock)
+    originalCost = o.cost
+    originalSize = o.size
+    if (o.hint) originalHint = o.hint
+  }
+  if (resBlock) {
+    const r = parseBlock(resBlock)
+    resampleCost = r.cost
+    resampleSize = r.size
+    if (r.hint) resampleHint = r.hint
+  }
+
+  // Parse H@H download options table
+  const hhItems: GalleryHHItem[] = []
+  const tdRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi
+  let tm: RegExpExecArray | null
+  while ((tm = tdRegex.exec(html)) !== null) {
+    const td = tm[1]
+    if (!td.includes('hathdl(') && !/Original|780x|980x|1280x|1600x|2400x/i.test(td)) continue
+    const ps = Array.from(td.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)).map((m) => stripTags(m[1]).trim())
+    const resMatch = td.match(/hathdl\(['"](\w+)['"]\)/i)
+    if (ps.length >= 3) {
+      hhItems.push({
+        resolutionDesc: ps[0] || (resMatch ? resMatch[1] : 'Unknown'),
+        resolution: resMatch ? resMatch[1] : undefined,
+        size: ps[1] || 'N/A',
+        cost: ps[2] || 'N/A',
+      })
+    }
+  }
+
+  return {
+    gpCount: gpMatch ? gpMatch[1] : undefined,
+    creditCount: creditMatch ? creditMatch[1] : undefined,
+    originalCost,
+    originalSize,
+    originalHint,
+    resampleCost,
+    resampleSize,
+    resampleHint,
+    hhItems,
+  }
+}
+
+export async function requestHHDownload(
+  archiveUrl: string,
+  resolution: string,
+  cookieHeader?: string,
+): Promise<string> {
+  const html = await postFormHtml(archiveUrl, { hathdl_xres: resolution }, cookieHeader)
+  const msgMatch = html.match(/id="db"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i)
+  if (msgMatch) {
+    return stripTags(msgMatch[1])
+  }
+  const fallback = stripTags(html).slice(0, 220)
+  return fallback || 'H@H download request submitted.'
+}
+
+export async function requestUnlockArchive(
+  archiveUrl: string,
+  isOriginal: boolean,
+  cookieHeader?: string,
+): Promise<{ downloadUrl?: string; message: string }> {
+  const html = await postFormHtml(
+    archiveUrl,
+    {
+      dltype: isOriginal ? 'org' : 'res',
+      dlcheck: isOriginal ? 'Download Original Archive' : 'Download Resample Archive',
+    },
+    cookieHeader,
+  )
+
+  const linkMatch =
+    html.match(/id="continue"[\s\S]*?href="([^"]+)"/i) ??
+    html.match(/href="(https?:\/\/[^"]+\/archive\/[^"]+)"/i)
+  const msgMatch = html.match(/id="db"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i)
+  const message = msgMatch ? stripTags(msgMatch[1]) : 'Archive response received.'
+
+  if (linkMatch) {
+    const rawUrl = decodeEntities(linkMatch[1])
+    const downloadUrl = rawUrl.includes('?start=1') ? rawUrl : `${rawUrl}?start=1`
+    return { downloadUrl, message }
+  }
+  return { message }
 }

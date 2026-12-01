@@ -183,6 +183,13 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     }
   }
 
+  func openUrl(url: String) throws {
+    guard let parsed = URL(string: url) else { return }
+    DispatchQueue.main.async {
+      UIApplication.shared.open(parsed, options: [:], completionHandler: nil)
+    }
+  }
+
   @MainActor
   private func checkScrollNearBottom() {
     guard let callback = scrollEndCallback, let window = activeWindow() else { return }

@@ -152,6 +152,14 @@ export function setAppearanceMode(mode: 'system' | 'light' | 'dark'): void {
   }
 }
 
+export function openExternalUrl(url: string): void {
+  try {
+    nativeDuo.openUrl(url)
+  } catch {
+    // ignore
+  }
+}
+
 export function useScrollNearBottom(enabled: boolean, onNearBottom: () => void): void {
   const cbRef = useRef(onNearBottom)
   cbRef.current = onNearBottom

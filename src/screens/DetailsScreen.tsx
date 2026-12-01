@@ -157,7 +157,7 @@ export function DetailsScreen() {
       </View>
 
       {/* Primary CTA buttons */}
-      <View layout={{ flexDirection: 'row', gap: 10 }}>
+      <View layout={{ flexDirection: 'row', gap: 8 }}>
         <GlassButton
           label={progressIdx > 0 ? `Resume P${progressIdx + 1}` : 'Read'}
           active
@@ -165,8 +165,17 @@ export function DetailsScreen() {
           layout={{ flex: 1, height: 42 }}
         />
         {progressIdx > 0 ? (
-          <GlassButton label="From P1" onTap={() => openReader(0)} layout={{ height: 42 }} />
+          <GlassButton label="P1" onTap={() => openReader(0)} layout={{ height: 42 }} />
         ) : null}
+        <GlassButton
+          label="H@H / DL"
+          onTap={() => {
+            if (detail) {
+              navigation.navigate('GalleryDownload', { detail })
+            }
+          }}
+          layout={{ height: 42 }}
+        />
         <GlassButton
           label={bookmarked ? 'Saved ★' : 'Save'}
           onTap={() => toggleBookmark(detail ?? summary)}

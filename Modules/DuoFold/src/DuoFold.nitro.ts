@@ -56,4 +56,5 @@ export declare class DuoFold extends HybridObject {
   setAppearanceMode(mode: string): void
   startScrollEndObserver(onNearBottom: () => void): void
   stopScrollEndObserver(): void
+  openUrl(url: string): void
 }

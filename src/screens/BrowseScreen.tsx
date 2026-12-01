@@ -11,9 +11,7 @@ import { AppScrollView, GalleryCoverCard, GalleryListRow, GlassButton, TapBox, u
 import { dismissKeyboard, useDuoMetrics, useScrollNearBottom } from '../services/duo'
 import {
   countActiveFilters,
-  DEFAULT_SEARCH_FILTERS,
   fetchFeed,
-  getCategoryColor,
   type FeedSource,
   type GallerySummary,
   type SearchFilters,
@@ -22,7 +20,6 @@ import {
   getCookieHeader,
   hasLoggedIn,
   resetFilters,
-  updateFilters,
   useAppStore,
 } from '../services/store'
 
@@ -39,38 +36,6 @@ const AUTH_SOURCES: { key: FeedSource; label: string }[] = [
   { key: 'favorites', label: 'Favorites' },
 ]
 
-const CATEGORY_TOGGLES: { key: keyof SearchFilters; label: string; category: string }[] = [
-  { key: 'includeDoujinshi', label: 'Doujinshi', category: 'Doujinshi' },
-  { key: 'includeManga', label: 'Manga', category: 'Manga' },
-  { key: 'includeArtistCG', label: 'Artist CG', category: 'Artist CG' },
-  { key: 'includeGameCG', label: 'Game CG', category: 'Game CG' },
-  { key: 'includeWestern', label: 'Western', category: 'Western' },
-  { key: 'includeNonH', label: 'Non-H', category: 'Non-H' },
-  { key: 'includeImageSet', label: 'Image Set', category: 'Image Set' },
-  { key: 'includeCosplay', label: 'Cosplay', category: 'Cosplay' },
-  { key: 'includeAsianPorn', label: 'Asian Porn', category: 'Asian Porn' },
-  { key: 'includeMisc', label: 'Misc', category: 'Misc' },
-]
-
-const LANGUAGES: { value: string; label: string }[] = [
-  { value: '', label: 'Any' },
-  { value: 'english', label: 'English' },
-  { value: 'japanese', label: 'Japanese' },
-  { value: 'chinese', label: 'Chinese' },
-  { value: 'korean', label: 'Korean' },
-  { value: 'spanish', label: 'Spanish' },
-  { value: 'french', label: 'French' },
-  { value: 'russian', label: 'Russian' },
-]
-
-const RATINGS: { value: number; label: string }[] = [
-  { value: 1, label: 'Any' },
-  { value: 2, label: '2★+' },
-  { value: 3, label: '3★+' },
-  { value: 4, label: '4★+' },
-  { value: 5, label: '5★' },
-]
-
 export function BrowseScreen() {
   const theme = useTheme()
   const duo = useDuoMetrics()
@@ -83,16 +48,12 @@ export function BrowseScreen() {
   const [source, setSource] = useState<FeedSource>(store.settings.defaultFeed || 'popular')
   const [searchText, setSearchText] = useState(initialSearch)
   const [committedSearch, setCommittedSearch] = useState(initialSearch)
-  const [filtersOpen, setFiltersOpen] = useState(false)
-  const [draftFilters, setDraftFilters] = useState<SearchFilters>(store.filters)
   const [galleries, setGalleries] = useState<GallerySummary[]>([])
   const [nextGid, setNextGid] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const searchInputRef = useRef<TextInputRef | null>(null)
-  const minPageRef = useRef<TextInputRef | null>(null)
-  const maxPageRef = useRef<TextInputRef | null>(null)
 
   const activeFilterCount = countActiveFilters(store.filters)
   const loggedIn = hasLoggedIn(store.settings)
@@ -196,47 +157,6 @@ export function BrowseScreen() {
     setCommittedSearch(searchText.trim())
   }, [searchText])
 
-  const toggleFiltersPanel = () => {
-    dismissKeyboard()
-    if (!filtersOpen) {
-      setDraftFilters(store.filters)
-    }
-    setFiltersOpen((v) => !v)
-  }
-
-  const setAllCategories = (enabled: boolean) => {
-    setDraftFilters((prev) => ({
-      ...prev,
-      includeDoujinshi: enabled,
-      includeManga: enabled,
-      includeArtistCG: enabled,
-      includeGameCG: enabled,
-      includeWestern: enabled,
-      includeNonH: enabled,
-      includeImageSet: enabled,
-      includeCosplay: enabled,
-      includeAsianPorn: enabled,
-      includeMisc: enabled,
-    }))
-  }
-
-  const handleApplyFilters = () => {
-    dismissKeyboard()
-    updateFilters(draftFilters)
-    if (source === 'popular' && countActiveFilters(draftFilters) > 0) {
-      setSource('latest')
-    }
-    setFiltersOpen(false)
-  }
-
-  const handleResetFilters = () => {
-    dismissKeyboard()
-    setDraftFilters({ ...DEFAULT_SEARCH_FILTERS })
-    minPageRef.current?.setText('')
-    maxPageRef.current?.setText('')
-    resetFilters()
-  }
-
   return (
     <View
       layout={{
@@ -278,8 +198,11 @@ export function BrowseScreen() {
             </View>
             <GlassButton
               label={activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
-              active={filtersOpen || activeFilterCount > 0}
-              onTap={toggleFiltersPanel}
+              active={activeFilterCount > 0}
+              onTap={() => {
+                dismissKeyboard()
+                navigation.navigate('Filters')
+              }}
               layout={{ height: 40 }}
             />
             <GlassButton label="Go" active onTap={handleSearchSubmit} layout={{ height: 40 }} />
@@ -296,226 +219,33 @@ export function BrowseScreen() {
             ) : null}
           </View>
 
-          {/* Expandable Filters Panel (matches original JHenTai SearchConfig) */}
-          {filtersOpen ? (
+          {/* Compact active-filter indicator bar */}
+          {activeFilterCount > 0 ? (
             <View
-              layout={{ padding: 14, gap: 12 }}
-              style={{
-                background: theme.surface,
-                cornerRadius: 16,
-                borderColor: theme.border,
+              layout={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                gap: 10,
               }}
+              style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
             >
-              {/* Categories */}
-              <View layout={{ gap: 6 }}>
-                <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
-                    CATEGORIES
-                  </Text>
-                  <View layout={{ flexDirection: 'row', gap: 8 }}>
-                    <TapBox
-                      onTap={() => setAllCategories(true)}
-                      layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
-                      style={{ cornerRadius: 8, background: theme.surfaceAlt }}
-                    >
-                      <Text fontSize={11.5} fontWeight="semibold" color={theme.text}>
-                        All
-                      </Text>
-                    </TapBox>
-                    <TapBox
-                      onTap={() => setAllCategories(false)}
-                      layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
-                      style={{ cornerRadius: 8, background: theme.surfaceAlt }}
-                    >
-                      <Text fontSize={11.5} fontWeight="semibold" color={theme.textMuted}>
-                        None
-                      </Text>
-                    </TapBox>
-                  </View>
-                </View>
-
-                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {CATEGORY_TOGGLES.map((cat) => {
-                    const enabled = Boolean(draftFilters[cat.key])
-                    const color = getCategoryColor(cat.category)
-                    return (
-                      <TapBox
-                        key={cat.key}
-                        onTap={() =>
-                          setDraftFilters((prev) => ({
-                            ...prev,
-                            [cat.key]: !prev[cat.key],
-                          }))
-                        }
-                        layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
-                        style={{
-                          cornerRadius: 10,
-                          background: enabled ? color : theme.surfaceAlt,
-                          borderColor: enabled ? color : theme.border,
-                        }}
-                      >
-                        <Text
-                          fontSize={12}
-                          fontWeight="semibold"
-                          color={enabled ? '#ffffff' : theme.textMuted}
-                        >
-                          {cat.label}
-                        </Text>
-                      </TapBox>
-                    )
-                  })}
-                </View>
-              </View>
-
-              {/* Language */}
-              <View layout={{ gap: 6 }}>
-                <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
-                  LANGUAGE
+              <Text fontSize={12.5} color={theme.textMuted} layout={{ flex: 1 }} numberOfLines={1}>
+                {store.filters.languages.length > 0
+                  ? `Filters active · Languages: ${store.filters.languages.join(', ')}`
+                  : `${activeFilterCount} active filter${activeFilterCount > 1 ? 's' : ''} applied`}
+              </Text>
+              <TapBox
+                onTap={resetFilters}
+                layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
+                style={{ cornerRadius: 8, background: theme.surfaceAlt }}
+              >
+                <Text fontSize={12} fontWeight="semibold" color={theme.accent}>
+                  Reset
                 </Text>
-                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {LANGUAGES.map((lang) => {
-                    const selected = draftFilters.language === lang.value
-                    return (
-                      <TapBox
-                        key={lang.label}
-                        onTap={() => setDraftFilters((prev) => ({ ...prev, language: lang.value }))}
-                        layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
-                        style={{
-                          cornerRadius: 12,
-                          background: selected ? theme.accent : theme.surfaceAlt,
-                        }}
-                      >
-                        <Text
-                          fontSize={12}
-                          fontWeight="semibold"
-                          color={selected ? theme.accentFg : theme.text}
-                        >
-                          {lang.label}
-                        </Text>
-                      </TapBox>
-                    )
-                  })}
-                </View>
-              </View>
-
-              {/* Minimum Rating + Page Range */}
-              <View layout={{ flexDirection: duo.isWideLandscape ? 'row' : 'column', gap: 12 }}>
-                <View layout={{ flex: 1, gap: 6 }}>
-                  <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
-                    MINIMUM RATING
-                  </Text>
-                  <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {RATINGS.map((r) => {
-                      const selected = draftFilters.minimumRating === r.value
-                      return (
-                        <TapBox
-                          key={r.value}
-                          onTap={() => setDraftFilters((prev) => ({ ...prev, minimumRating: r.value }))}
-                          layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
-                          style={{
-                            cornerRadius: 10,
-                            background: selected ? theme.accent : theme.surfaceAlt,
-                          }}
-                        >
-                          <Text
-                            fontSize={12}
-                            fontWeight="semibold"
-                            color={selected ? theme.accentFg : theme.text}
-                          >
-                            {r.label}
-                          </Text>
-                        </TapBox>
-                      )
-                    })}
-                  </View>
-                </View>
-
-                <View layout={{ flex: 1, gap: 6 }}>
-                  <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
-                    PAGE COUNT
-                  </Text>
-                  <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <View
-                      layout={{ flex: 1, height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
-                      style={{ background: theme.surfaceAlt, cornerRadius: 10 }}
-                    >
-                      <TextInput
-                        ref={minPageRef as any}
-                        defaultValue={draftFilters.pageAtLeast}
-                        placeholder="Min"
-                        onTextChanged={(c) =>
-                          setDraftFilters((prev) => ({ ...prev, pageAtLeast: c.text.replace(/[^0-9]/g, '') }))
-                        }
-                        layout={{ flex: 1, height: 32 }}
-                      />
-                    </View>
-                    <Text fontSize={12} color={theme.textMuted}>
-                      to
-                    </Text>
-                    <View
-                      layout={{ flex: 1, height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
-                      style={{ background: theme.surfaceAlt, cornerRadius: 10 }}
-                    >
-                      <TextInput
-                        ref={maxPageRef as any}
-                        defaultValue={draftFilters.pageAtMost}
-                        placeholder="Max"
-                        onTextChanged={(c) =>
-                          setDraftFilters((prev) => ({ ...prev, pageAtMost: c.text.replace(/[^0-9]/g, '') }))
-                        }
-                        layout={{ flex: 1, height: 32 }}
-                      />
-                    </View>
-                  </View>
-                </View>
-              </View>
-
-              {/* Advanced Flags */}
-              <View layout={{ gap: 6 }}>
-                <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
-                  ADVANCED OPTIONS
-                </Text>
-                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {(
-                    [
-                      { key: 'onlySearchExpunged', label: 'Show Expunged' },
-                      { key: 'onlyWithTorrents', label: 'Only With Torrents' },
-                      { key: 'disableLanguageFilter', label: 'Ignore Lang Filter' },
-                      { key: 'disableUploaderFilter', label: 'Ignore Uploader Filter' },
-                      { key: 'disableTagFilter', label: 'Ignore Tag Filter' },
-                    ] as { key: keyof SearchFilters; label: string }[]
-                  ).map((flag) => {
-                    const active = Boolean(draftFilters[flag.key])
-                    return (
-                      <TapBox
-                        key={flag.key}
-                        onTap={() =>
-                          setDraftFilters((prev) => ({ ...prev, [flag.key]: !prev[flag.key] }))
-                        }
-                        layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
-                        style={{
-                          cornerRadius: 10,
-                          background: active ? theme.accent : theme.surfaceAlt,
-                        }}
-                      >
-                        <Text
-                          fontSize={12}
-                          fontWeight="semibold"
-                          color={active ? theme.accentFg : theme.text}
-                        >
-                          {active ? `✓ ${flag.label}` : flag.label}
-                        </Text>
-                      </TapBox>
-                    )
-                  })}
-                </View>
-              </View>
-
-              {/* Actions */}
-              <View layout={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
-                <GlassButton label="Reset Filters" onTap={handleResetFilters} layout={{ flex: 1 }} />
-                <GlassButton label="Apply Filters" active onTap={handleApplyFilters} layout={{ flex: 1 }} />
-              </View>
+              </TapBox>
             </View>
           ) : null}
 
@@ -587,7 +317,7 @@ export function BrowseScreen() {
                 No galleries matched your filters
               </Text>
               {activeFilterCount > 0 ? (
-                <GlassButton label="Reset Filters" active onTap={handleResetFilters} />
+                <GlassButton label="Reset Filters" active onTap={resetFilters} />
               ) : null}
             </View>
           ) : null}

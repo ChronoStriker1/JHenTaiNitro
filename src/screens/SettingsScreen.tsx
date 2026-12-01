@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { useNavigation } from 'nitro-ui-navigation'
+import { Fragment, useState, type ReactNode } from 'react'
+import { useNavigation, useRoute } from 'nitro-ui-navigation'
 import { Text, useSafeAreaInsets, View } from 'nitro-ui-renderer'
-import { AppScrollView, GlassButton, TapBox, useTheme } from '../components/ui'
+import { AppScrollView, TapBox, useTheme } from '../components/ui'
 import {
   dismissKeyboard,
   isValidIgneous,
@@ -23,98 +23,270 @@ import {
   type ThemeMode,
 } from '../services/store'
 
-function SectionHeader({ title }: { title: string }) {
-  const theme = useTheme()
-  return (
-    <Text fontSize={12.5} fontWeight="bold" color={theme.textMuted} layout={{ marginTop: 10, marginLeft: 2 }}>
-      {title}
-    </Text>
-  )
+export type SettingsCategoryId =
+  | 'account'
+  | 'appearance'
+  | 'reader'
+  | 'browsing'
+  | 'downloads'
+  | 'storage'
+
+interface ApplePalette {
+  bg: string
+  card: string
+  separator: string
+  text: string
+  secondary: string
+  chevron: string
+  blue: string
+  green: string
+  red: string
+  switchOff: string
+  segmentBg: string
+  segmentActive: string
+  selectedRowBg: string
 }
 
-function SettingToggleRow({
-  title,
-  subtitle,
-  value,
-  onToggle,
-}: {
-  title: string
-  subtitle?: string
-  value: boolean
-  onToggle: () => void
-}) {
-  const theme = useTheme()
+function useApplePalette(): ApplePalette {
+  const { dark } = useTheme()
+  return dark
+    ? {
+        bg: '#000000',
+        card: '#1c1c1e',
+        separator: '#38383a',
+        text: '#ffffff',
+        secondary: '#8e8e93',
+        chevron: '#636366',
+        blue: '#0a84ff',
+        green: '#30d158',
+        red: '#ff453a',
+        switchOff: '#39393d',
+        segmentBg: '#2c2c2e',
+        segmentActive: '#636366',
+        selectedRowBg: '#0a84ff',
+      }
+    : {
+        bg: '#f2f2f7',
+        card: '#ffffff',
+        separator: '#e5e5ea',
+        text: '#000000',
+        secondary: '#6d6d72',
+        chevron: '#c7c7cc',
+        blue: '#007aff',
+        green: '#34c759',
+        red: '#ff3b30',
+        switchOff: '#e9e9eb',
+        segmentBg: '#e5e5ea',
+        segmentActive: '#ffffff',
+        selectedRowBg: '#007aff',
+      }
+}
+
+function AppleSwitch({ value, onToggle }: { value: boolean; onToggle: () => void }) {
+  const p = useApplePalette()
   return (
     <TapBox
       onTap={onToggle}
-      layout={{ padding: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-      style={{ background: theme.surface, cornerRadius: 14, borderColor: theme.border }}
+      layout={{
+        width: 51,
+        height: 31,
+        padding: 2,
+        justifyContent: 'center',
+        alignItems: value ? 'flex-end' : 'flex-start',
+      }}
+      style={{
+        cornerRadius: 16,
+        background: value ? p.green : p.switchOff,
+      }}
     >
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.text}>
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text fontSize={12} color={theme.textMuted}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
       <View
-        layout={{ paddingHorizontal: 10, paddingVertical: 4 }}
-        style={{ cornerRadius: 12, background: value ? theme.accent : theme.surfaceAlt }}
-      >
-        <Text fontSize={12} fontWeight="bold" color={value ? theme.accentFg : theme.textMuted}>
-          {value ? 'ON' : 'OFF'}
-        </Text>
-      </View>
+        layout={{ width: 27, height: 27 }}
+        style={{ cornerRadius: 14, background: '#ffffff' }}
+      />
     </TapBox>
   )
 }
 
-function SettingChoiceRow<T extends string | number>({
+function IconBadge({ glyph, bg }: { glyph: string; bg: string }) {
+  return (
+    <View
+      layout={{
+        width: 28,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      style={{ cornerRadius: 7, background: bg }}
+    >
+      <Text fontSize={13} fontWeight="bold" color="#ffffff">
+        {glyph}
+      </Text>
+    </View>
+  )
+}
+
+function InsetGroup({
+  header,
+  footer,
+  rows,
+}: {
+  header?: string
+  footer?: string
+  rows: Array<ReactNode | null | undefined | false>
+}) {
+  const p = useApplePalette()
+  const visible = rows.filter(Boolean) as ReactNode[]
+  if (visible.length === 0) return null
+
+  return (
+    <View layout={{ gap: 6 }}>
+      {header ? (
+        <Text
+          fontSize={12}
+          fontWeight="regular"
+          color={p.secondary}
+          layout={{ marginLeft: 16, marginTop: 4 }}
+        >
+          {header.toUpperCase()}
+        </Text>
+      ) : null}
+      <View
+        layout={{ overflow: 'hidden' }}
+        style={{ background: p.card, cornerRadius: 14 }}
+      >
+        {visible.map((row, idx) => (
+          <Fragment key={idx}>
+            {idx > 0 ? (
+              <View
+                layout={{ height: 1, marginLeft: 16 }}
+                style={{ background: p.separator }}
+              />
+            ) : null}
+            {row}
+          </Fragment>
+        ))}
+      </View>
+      {footer ? (
+        <Text
+          fontSize={12}
+          lineHeight={16}
+          color={p.secondary}
+          layout={{ marginHorizontal: 16, marginTop: 1 }}
+        >
+          {footer}
+        </Text>
+      ) : null}
+    </View>
+  )
+}
+
+function ToggleRow({
   title,
-  subtitle,
+  value,
+  onToggle,
+}: {
+  title: string
+  value: boolean
+  onToggle: () => void
+}) {
+  const p = useApplePalette()
+  return (
+    <TapBox
+      onTap={onToggle}
+      layout={{
+        minHeight: 46,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+      }}
+    >
+      <Text fontSize={15} color={p.text} layout={{ flex: 1 }}>
+        {title}
+      </Text>
+      <AppleSwitch value={value} onToggle={onToggle} />
+    </TapBox>
+  )
+}
+
+function CheckRow({
+  title,
+  selected,
+  onTap,
+}: {
+  title: string
+  selected: boolean
+  onTap: () => void
+}) {
+  const p = useApplePalette()
+  return (
+    <TapBox
+      onTap={onTap}
+      layout={{
+        minHeight: 44,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+      }}
+    >
+      <Text fontSize={15} color={p.text} layout={{ flex: 1 }}>
+        {title}
+      </Text>
+      {selected ? (
+        <Text fontSize={16} fontWeight="bold" color={p.blue}>
+          ✓
+        </Text>
+      ) : null}
+    </TapBox>
+  )
+}
+
+function SegmentedRow<T extends string | number>({
+  title,
   value,
   options,
   onSelect,
 }: {
-  title: string
-  subtitle?: string
+  title?: string
   value: T
   options: { value: T; label: string }[]
   onSelect: (v: T) => void
 }) {
-  const theme = useTheme()
+  const p = useApplePalette()
   return (
-    <View
-      layout={{ padding: 14, gap: 10 }}
-      style={{ background: theme.surface, cornerRadius: 14, borderColor: theme.border }}
-    >
-      <View layout={{ gap: 2 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.text}>
+    <View layout={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}>
+      {title ? (
+        <Text fontSize={15} color={p.text}>
           {title}
         </Text>
-        {subtitle ? (
-          <Text fontSize={12} color={theme.textMuted}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
-      <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      ) : null}
+      <View
+        layout={{ flexDirection: 'row', padding: 2, gap: 2 }}
+        style={{ background: p.segmentBg, cornerRadius: 9 }}
+      >
         {options.map((opt) => {
           const active = opt.value === value
           return (
             <TapBox
               key={String(opt.value)}
               onTap={() => onSelect(opt.value)}
-              layout={{ paddingHorizontal: 11, paddingVertical: 6 }}
+              layout={{ flex: 1, paddingVertical: 6, alignItems: 'center' }}
               style={{
-                cornerRadius: 10,
-                background: active ? theme.accent : theme.surfaceAlt,
+                cornerRadius: 7,
+                background: active ? p.segmentActive : 'transparent',
               }}
             >
-              <Text fontSize={12} fontWeight="semibold" color={active ? theme.accentFg : theme.text}>
+              <Text
+                fontSize={13}
+                fontWeight={active ? 'semibold' : 'regular'}
+                color={p.text}
+                numberOfLines={1}
+              >
                 {opt.label}
               </Text>
             </TapBox>
@@ -125,55 +297,727 @@ function SettingChoiceRow<T extends string | number>({
   )
 }
 
-function CookieRow({
-  name,
+function InfoRow({
+  title,
   value,
-  onCopy,
-  rightAction,
+  onTap,
+  chevron,
 }: {
-  name: string
-  value: string
-  onCopy: () => void
-  rightAction?: { label: string; onTap: () => void }
+  title: string
+  value?: string
+  onTap?: () => void
+  chevron?: boolean
 }) {
-  const theme = useTheme()
-  return (
+  const p = useApplePalette()
+  const content = (
     <View
       layout={{
+        minHeight: 44,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: 10,
-        paddingVertical: 8,
-        paddingHorizontal: 10,
+        gap: 12,
       }}
-      style={{ background: theme.surfaceAlt, cornerRadius: 10 }}
     >
-      <TapBox onTap={onCopy} layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
-          {name}
-        </Text>
-        <Text fontSize={13} color={value ? theme.text : theme.textMuted} numberOfLines={1}>
-          {value || '(not set)'}
-        </Text>
-      </TapBox>
-      {rightAction ? (
-        <TapBox
-          onTap={rightAction.onTap}
-          layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
-          style={{ cornerRadius: 10, background: theme.accent }}
-        >
-          <Text fontSize={12} fontWeight="semibold" color={theme.accentFg}>
-            {rightAction.label}
+      <Text fontSize={15} color={p.text}>
+        {title}
+      </Text>
+      <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+        {value ? (
+          <Text fontSize={14} color={p.secondary} numberOfLines={1} ellipsizeMode="tail">
+            {value}
           </Text>
-        </TapBox>
+        ) : null}
+        {chevron ? (
+          <Text fontSize={16} fontWeight="semibold" color={p.chevron}>
+            ›
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  )
+  return onTap ? <TapBox onTap={onTap}>{content}</TapBox> : content
+}
+
+function ActionRow({
+  title,
+  destructive,
+  onTap,
+}: {
+  title: string
+  destructive?: boolean
+  onTap: () => void
+}) {
+  const p = useApplePalette()
+  return (
+    <TapBox
+      onTap={onTap}
+      layout={{
+        minHeight: 44,
+        paddingHorizontal: 16,
+        paddingVertical: 11,
+        justifyContent: 'center',
+      }}
+    >
+      <Text fontSize={15} fontWeight="regular" color={destructive ? p.red : p.blue}>
+        {title}
+      </Text>
+    </TapBox>
+  )
+}
+
+function SidebarCategoryRow({
+  glyph,
+  badgeBg,
+  title,
+  detail,
+  selected,
+  showChevron,
+  onTap,
+}: {
+  glyph: string
+  badgeBg: string
+  title: string
+  detail?: string
+  selected?: boolean
+  showChevron?: boolean
+  onTap: () => void
+}) {
+  const p = useApplePalette()
+  return (
+    <TapBox
+      onTap={onTap}
+      layout={{
+        minHeight: 46,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+      }}
+      style={{
+        background: selected ? p.selectedRowBg : 'transparent',
+      }}
+    >
+      <IconBadge glyph={glyph} bg={selected ? 'rgba(255,255,255,0.22)' : badgeBg} />
+      <Text
+        fontSize={15}
+        fontWeight={selected ? 'semibold' : 'regular'}
+        color={selected ? '#ffffff' : p.text}
+        layout={{ flex: 1 }}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
+      {detail ? (
+        <Text
+          fontSize={13.5}
+          color={selected ? 'rgba(255,255,255,0.85)' : p.secondary}
+          numberOfLines={1}
+        >
+          {detail}
+        </Text>
       ) : null}
+      {showChevron ? (
+        <Text fontSize={16} fontWeight="semibold" color={p.chevron}>
+          ›
+        </Text>
+      ) : null}
+    </TapBox>
+  )
+}
+
+const CATEGORY_TITLES: Record<SettingsCategoryId, string> = {
+  account: 'Account & Site',
+  appearance: 'Appearance',
+  reader: 'Reader & iPhone Duo',
+  browsing: 'Browsing & Comments',
+  downloads: 'Downloads & H@H',
+  storage: 'Storage & About',
+}
+
+function SettingsCategoryContent({ category }: { category: SettingsCategoryId }) {
+  const p = useApplePalette()
+  const duo = useDuoMetrics()
+  const navigation = useNavigation<any>()
+  const { settings } = useAppStore()
+  const loggedIn = hasLoggedIn(settings)
+  const hasIgneous = isValidIgneous(settings.igneous)
+
+  const [refreshingIgneous, setRefreshingIgneous] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const handleRefreshIgneous = async () => {
+    if (refreshingIgneous || !loggedIn) return
+    dismissKeyboard()
+    setRefreshingIgneous(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await nativeAuth.refreshIgneous(settings.ipbMemberId, settings.ipbPassHash)
+      if (res.success && res.igneous) {
+        updateSettings({ igneous: res.igneous, useExHentai: true })
+        setNotice(`Retrieved igneous (${res.igneous}) and enabled ExHentai.`)
+      } else {
+        setError(res.error ?? 'Failed to retrieve igneous (Sad panda).')
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setRefreshingIgneous(false)
+    }
+  }
+
+  const copySingle = (name: string, val: string) => {
+    if (!val) return
+    nativeClipboard.set(`${name}=${val}`)
+    setError(null)
+    setNotice(`Copied ${name} to clipboard.`)
+  }
+
+  const copyAll = () => {
+    const header = getCookieHeader()
+    if (!header) return
+    nativeClipboard.set(header)
+    setError(null)
+    setNotice('Copied all cookies to clipboard.')
+  }
+
+  const banner = (
+    <>
+      {notice ? (
+        <View
+          layout={{ paddingHorizontal: 14, paddingVertical: 10 }}
+          style={{ background: 'rgba(10, 132, 255, 0.14)', cornerRadius: 12 }}
+        >
+          <Text fontSize={13} color={p.blue}>
+            {notice}
+          </Text>
+        </View>
+      ) : null}
+      {error ? (
+        <View
+          layout={{ paddingHorizontal: 14, paddingVertical: 10 }}
+          style={{ background: 'rgba(255, 59, 48, 0.14)', cornerRadius: 12 }}
+        >
+          <Text fontSize={13} color={p.red}>
+            {error}
+          </Text>
+        </View>
+      ) : null}
+    </>
+  )
+
+  if (category === 'account') {
+    return (
+      <View layout={{ gap: 20 }}>
+        {banner}
+
+        <InsetGroup
+          header="E-Hentai Account"
+          footer={
+            loggedIn
+              ? `Signed in as ${settings.userName || `Member #${settings.ipbMemberId}`}. Tap any cookie below to copy it.`
+              : 'Use Web Login (recommended with Password Manager AutoFill), Password Login, or Cookie Paste & Parse.'
+          }
+          rows={
+            loggedIn
+              ? [
+                  <InfoRow title="Member" value={settings.userName || `#${settings.ipbMemberId}`} />,
+                  <ActionRow
+                    title="Switch Account or Edit Cookies"
+                    onTap={() => navigation.navigate('Login', { initialTab: 'cookie' })}
+                  />,
+                ]
+              : [
+                  <ActionRow
+                    title="Sign In via Web Login"
+                    onTap={() => navigation.navigate('Login', { initialTab: 'web' })}
+                  />,
+                  <ActionRow
+                    title="Sign In with Cookie or Password"
+                    onTap={() => navigation.navigate('Login', { initialTab: 'cookie' })}
+                  />,
+                ]
+          }
+        />
+
+        <InsetGroup
+          header="Site"
+          footer={
+            hasIgneous
+              ? 'ExHentai igneous cookie is active. Enable Fallback to retry on E-Hentai if a gallery is unavailable.'
+              : 'Sign in and refresh your igneous cookie below to enable ExHentai.'
+          }
+          rows={[
+            <ToggleRow
+              title="Use ExHentai"
+              value={settings.useExHentai}
+              onToggle={() => updateSettings({ useExHentai: !settings.useExHentai })}
+            />,
+            <ToggleRow
+              title="Fallback to E-Hentai on Error"
+              value={settings.redirectToEhOnFallback}
+              onToggle={() => updateSettings({ redirectToEhOnFallback: !settings.redirectToEhOnFallback })}
+            />,
+          ]}
+        />
+
+        {loggedIn ? (
+          <>
+            <InsetGroup
+              header="Stored Cookies"
+              rows={[
+                <InfoRow
+                  title="ipb_member_id"
+                  value={settings.ipbMemberId}
+                  onTap={() => copySingle('ipb_member_id', settings.ipbMemberId)}
+                />,
+                <InfoRow
+                  title="ipb_pass_hash"
+                  value={settings.ipbPassHash}
+                  onTap={() => copySingle('ipb_pass_hash', settings.ipbPassHash)}
+                />,
+                <InfoRow
+                  title="igneous"
+                  value={settings.igneous || 'Not set'}
+                  onTap={() => copySingle('igneous', settings.igneous)}
+                />,
+                settings.sk ? (
+                  <InfoRow
+                    title="sk"
+                    value={settings.sk}
+                    onTap={() => copySingle('sk', settings.sk)}
+                  />
+                ) : null,
+              ]}
+            />
+
+            <InsetGroup
+              rows={[
+                <ActionRow
+                  title={refreshingIgneous ? 'Refreshing Igneous...' : 'Refresh Igneous Cookie'}
+                  onTap={handleRefreshIgneous}
+                />,
+                <ActionRow title="Copy All Cookies" onTap={copyAll} />,
+              ]}
+            />
+
+            <InsetGroup
+              rows={[
+                <ActionRow
+                  title="Sign Out"
+                  destructive
+                  onTap={() => {
+                    logoutAccount()
+                    setError(null)
+                    setNotice('Signed out and cleared E-Hentai/ExHentai cookies.')
+                  }}
+                />,
+              ]}
+            />
+          </>
+        ) : null}
+      </View>
+    )
+  }
+
+  if (category === 'appearance') {
+    return (
+      <View layout={{ gap: 20 }}>
+        <InsetGroup
+          header="Theme"
+          footer="System automatically follows your iPhone Duo Light and Dark appearance."
+          rows={[
+            <SegmentedRow<ThemeMode>
+              value={settings.themeMode}
+              options={[
+                { value: 'system', label: 'System' },
+                { value: 'light', label: 'Light' },
+                { value: 'dark', label: 'Dark' },
+              ]}
+              onSelect={(themeMode) => updateSettings({ themeMode })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Browse Layout"
+          rows={[
+            <CheckRow
+              title="Cover Wall (Grid)"
+              selected={settings.listMode === 'grid'}
+              onTap={() => updateSettings({ listMode: 'grid' })}
+            />,
+            <CheckRow
+              title="Compact List with Tags"
+              selected={settings.listMode === 'compactList'}
+              onTap={() => updateSettings({ listMode: 'compactList' })}
+            />,
+            <CheckRow
+              title="Minimal List"
+              selected={settings.listMode === 'minimalList'}
+              onTap={() => updateSettings({ listMode: 'minimalList' })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Grid Columns"
+          footer="Auto splits into 2+2 columns around the hinge when unfolded and 2 columns on the outer display."
+          rows={[
+            <SegmentedRow<number>
+              title="Browse Wall"
+              value={settings.gridColumns}
+              options={[
+                { value: 0, label: 'Auto' },
+                { value: 2, label: '2' },
+                { value: 3, label: '3' },
+                { value: 4, label: '4' },
+                { value: 5, label: '5' },
+                { value: 6, label: '6' },
+              ]}
+              onSelect={(gridColumns) => updateSettings({ gridColumns })}
+            />,
+            <SegmentedRow<number>
+              title="Detail Contact Sheet"
+              value={settings.detailThumbColumns}
+              options={[
+                { value: 0, label: 'Auto' },
+                { value: 2, label: '2' },
+                { value: 3, label: '3' },
+                { value: 4, label: '4' },
+                { value: 5, label: '5' },
+              ]}
+              onSelect={(detailThumbColumns) => updateSettings({ detailThumbColumns })}
+            />,
+          ]}
+        />
+      </View>
+    )
+  }
+
+  if (category === 'reader') {
+    return (
+      <View layout={{ gap: 20 }}>
+        <InsetGroup
+          header="iPhone Duo Book Mode"
+          footer="Unfolded landscape automatically shows two-page spreads split cleanly around the hinge; portrait and outer display stay single-page."
+          rows={[
+            <ToggleRow
+              title="Two-Page Book View in Landscape"
+              value={settings.autoBookModeInLandscape}
+              onToggle={() => updateSettings({ autoBookModeInLandscape: !settings.autoBookModeInLandscape })}
+            />,
+            <ToggleRow
+              title="First Page Alone (±1 Shift)"
+              value={settings.firstPageAlone}
+              onToggle={() => updateSettings({ firstPageAlone: !settings.firstPageAlone })}
+            />,
+            <SegmentedRow<'rtl' | 'ltr'>
+              title="Reading Direction"
+              value={settings.readingOrder}
+              options={[
+                { value: 'rtl', label: 'Right → Left (Manga)' },
+                { value: 'ltr', label: 'Left → Right' },
+              ]}
+              onSelect={(readingOrder) => updateSettings({ readingOrder })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Controls & Display"
+          rows={[
+            <ToggleRow
+              title="Keep Screen Awake"
+              value={settings.keepScreenAwake}
+              onToggle={() => updateSettings({ keepScreenAwake: !settings.keepScreenAwake })}
+            />,
+            <ToggleRow
+              title="Show Page Status Pill"
+              value={settings.showReaderStatusBar}
+              onToggle={() => updateSettings({ showReaderStatusBar: !settings.showReaderStatusBar })}
+            />,
+            <ToggleRow
+              title="Invert Left / Right Tap Zones"
+              value={settings.invertTapZones}
+              onToggle={() => updateSettings({ invertTapZones: !settings.invertTapZones })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Sizing & Performance"
+          rows={[
+            <SegmentedRow<number>
+              title="Page Spacing"
+              value={settings.readerPageSpacing}
+              options={[
+                { value: 0, label: '0 pt' },
+                { value: 4, label: '4 pt' },
+                { value: 8, label: '8 pt' },
+                { value: 12, label: '12 pt' },
+              ]}
+              onSelect={(readerPageSpacing) => updateSettings({ readerPageSpacing })}
+            />,
+            <SegmentedRow<number>
+              title="Image Width"
+              value={settings.readerWidthPercent}
+              options={[
+                { value: 100, label: '100%' },
+                { value: 90, label: '90%' },
+                { value: 80, label: '80%' },
+              ]}
+              onSelect={(readerWidthPercent) => updateSettings({ readerWidthPercent })}
+            />,
+            <SegmentedRow<number>
+              title="Preload Pages Ahead"
+              value={settings.preloadPageCount}
+              options={[
+                { value: 1, label: '1' },
+                { value: 2, label: '2' },
+                { value: 3, label: '3' },
+                { value: 5, label: '5' },
+              ]}
+              onSelect={(preloadPageCount) => updateSettings({ preloadPageCount })}
+            />,
+          ]}
+        />
+      </View>
+    )
+  }
+
+  if (category === 'browsing') {
+    return (
+      <View layout={{ gap: 20 }}>
+        <InsetGroup
+          header="Default Feed"
+          footer="Watched and Favorites require signing in to E-Hentai or ExHentai."
+          rows={[
+            <CheckRow
+              title="Popular"
+              selected={settings.defaultFeed === 'popular'}
+              onTap={() => updateSettings({ defaultFeed: 'popular' })}
+            />,
+            <CheckRow
+              title="Latest"
+              selected={settings.defaultFeed === 'latest'}
+              onTap={() => updateSettings({ defaultFeed: 'latest' })}
+            />,
+            <CheckRow
+              title="Watched"
+              selected={settings.defaultFeed === 'watched'}
+              onTap={() => updateSettings({ defaultFeed: 'watched' })}
+            />,
+            <CheckRow
+              title="Favorites"
+              selected={settings.defaultFeed === 'favorites'}
+              onTap={() => updateSettings({ defaultFeed: 'favorites' })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Feed & Details"
+          rows={[
+            <ToggleRow
+              title="Auto-Load Next Page"
+              value={settings.autoLoadMore}
+              onToggle={() => updateSettings({ autoLoadMore: !settings.autoLoadMore })}
+            />,
+            <ToggleRow
+              title="Show Tags in Compact List"
+              value={settings.showTagsOnList}
+              onToggle={() => updateSettings({ showTagsOnList: !settings.showTagsOnList })}
+            />,
+            <ToggleRow
+              title="Show Japanese Subtitle"
+              value={settings.showJapaneseTitle}
+              onToggle={() => updateSettings({ showJapaneseTitle: !settings.showJapaneseTitle })}
+            />,
+            <ToggleRow
+              title="Show Comments Tab"
+              value={settings.showComments}
+              onToggle={() => updateSettings({ showComments: !settings.showComments })}
+            />,
+            <ToggleRow
+              title="Load All Comments (hc=1)"
+              value={settings.showAllComments}
+              onToggle={() => updateSettings({ showAllComments: !settings.showAllComments })}
+            />,
+          ]}
+        />
+      </View>
+    )
+  }
+
+  if (category === 'downloads') {
+    return (
+      <View layout={{ gap: 20 }}>
+        <InsetGroup
+          header="Hentai@Home (H@H) Defaults"
+          footer="Preferred resolution is highlighted with ★ when you tap H@H / DL on any gallery's details page."
+          rows={[
+            <CheckRow
+              title="Original Resolution"
+              selected={settings.preferredHHResolution === 'org'}
+              onTap={() => updateSettings({ preferredHHResolution: 'org' })}
+            />,
+            <CheckRow
+              title="2400x Resampled"
+              selected={settings.preferredHHResolution === '2400'}
+              onTap={() => updateSettings({ preferredHHResolution: '2400' })}
+            />,
+            <CheckRow
+              title="1600x Resampled"
+              selected={settings.preferredHHResolution === '1600'}
+              onTap={() => updateSettings({ preferredHHResolution: '1600' })}
+            />,
+            <CheckRow
+              title="1280x Resampled"
+              selected={settings.preferredHHResolution === '1280'}
+              onTap={() => updateSettings({ preferredHHResolution: '1280' })}
+            />,
+            <CheckRow
+              title="980x Resampled"
+              selected={settings.preferredHHResolution === '980'}
+              onTap={() => updateSettings({ preferredHHResolution: '980' })}
+            />,
+            <CheckRow
+              title="780x Resampled"
+              selected={settings.preferredHHResolution === '780'}
+              onTap={() => updateSettings({ preferredHHResolution: '780' })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Direct Archive Downloads"
+          footer="When enabled, unlocking a Direct Archive on a title immediately hands the .zip download to iOS Safari / Files."
+          rows={[
+            <SegmentedRow<'original' | 'resample'>
+              title="Preferred Archive Quality"
+              value={settings.preferredArchiveQuality}
+              options={[
+                { value: 'original', label: 'Original' },
+                { value: 'resample', label: 'Resample' },
+              ]}
+              onSelect={(preferredArchiveQuality) => updateSettings({ preferredArchiveQuality })}
+            />,
+            <ToggleRow
+              title="Download Original Images by Default"
+              value={settings.downloadOriginalByDefault}
+              onToggle={() =>
+                updateSettings({ downloadOriginalByDefault: !settings.downloadOriginalByDefault })
+              }
+            />,
+            <ToggleRow
+              title="Open Unlocked Archive in Safari"
+              value={settings.openUnlockedArchiveInSafari}
+              onToggle={() =>
+                updateSettings({ openUnlockedArchiveInSafari: !settings.openUnlockedArchiveInSafari })
+              }
+            />,
+          ]}
+        />
+      </View>
+    )
+  }
+
+  // Storage & About
+  const foldSummary = duo.verticalFold
+    ? `Vertical (x=${Math.round(duo.verticalFold.left)}, w=${Math.round(duo.verticalFold.width)})`
+    : duo.horizontalFold
+      ? `Horizontal (y=${Math.round(duo.horizontalFold.top)}, h=${Math.round(duo.horizontalFold.height)})`
+      : 'Flat'
+
+  return (
+    <View layout={{ gap: 20 }}>
+      {banner}
+
+      <InsetGroup
+        header="Storage"
+        footer="Reset Preferences restores appearance, reader, and browsing defaults without signing you out."
+        rows={[
+          <ActionRow
+            title="Clear Image Cache"
+            onTap={() => {
+              clearImageLoaderCache()
+              setNotice('Cleared decoded image cache.')
+            }}
+          />,
+          <ActionRow
+            title="Clear Reading History"
+            destructive
+            onTap={() => {
+              clearHistory()
+              setNotice('Cleared reading history and progress.')
+            }}
+          />,
+          <ActionRow
+            title="Reset Preferences"
+            destructive
+            onTap={() => {
+              resetPreferences()
+              setNotice('Preferences reset to defaults.')
+            }}
+          />,
+        ]}
+      />
+
+      <InsetGroup
+        header="iPhone Duo Telemetry"
+        rows={[
+          <InfoRow title="Window" value={`${Math.round(duo.width)} × ${Math.round(duo.height)} pt (@${duo.scale}x)`} />,
+          <InfoRow title="Pose" value={duo.isWideLandscape ? 'Wide Landscape' : 'Compact / Portrait'} />,
+          <InfoRow title="Vertical Tab Bar" value={duo.hasVerticalBar ? 'Detected' : 'Standard'} />,
+          <InfoRow title="Hinge" value={foldSummary} />,
+        ]}
+      />
+
+      <InsetGroup
+        header="About"
+        rows={[
+          <InfoRow title="App" value="JHenTai Nitro" />,
+          <InfoRow title="Version" value="0.2.2 (Build 4)" />,
+          <InfoRow title="Bundle ID" value="top.jtmonster.jhentai.nitro" />,
+        ]}
+      />
+    </View>
+  )
+}
+
+export function SettingsSectionScreen() {
+  const p = useApplePalette()
+  const insets = useSafeAreaInsets()
+  const route = useRoute<any>()
+  const category: SettingsCategoryId = route.params?.category ?? 'account'
+
+  return (
+    <View
+      layout={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+      style={{ background: p.bg }}
+    >
+      <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+        <View layout={{ padding: 16, paddingBottom: insets.bottom + 32 }}>
+          <SettingsCategoryContent category={category} />
+        </View>
+      </AppScrollView>
     </View>
   )
 }
 
 export function SettingsScreen() {
-  const theme = useTheme()
+  const p = useApplePalette()
   const duo = useDuoMetrics()
   const insets = useSafeAreaInsets()
   const navigation = useNavigation<any>()
@@ -181,412 +1025,222 @@ export function SettingsScreen() {
   const loggedIn = hasLoggedIn(settings)
   const hasIgneous = isValidIgneous(settings.igneous)
 
-  const [refreshingIgneous, setRefreshingIgneous] = useState(false)
-  const [accountNotice, setAccountNotice] = useState<string | null>(null)
-  const [accountError, setAccountError] = useState<string | null>(null)
+  const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryId>('account')
 
-  const foldSummary = duo.verticalFold
-    ? `Vertical fold x=${Math.round(duo.verticalFold.left)} w=${Math.round(duo.verticalFold.width)}`
-    : duo.horizontalFold
-      ? `Horizontal fold y=${Math.round(duo.horizontalFold.top)} h=${Math.round(duo.horizontalFold.height)}`
-      : 'Flat (no active division region)'
-
-  const handleRefreshIgneous = async () => {
-    if (refreshingIgneous || !loggedIn) return
-    dismissKeyboard()
-    setRefreshingIgneous(true)
-    setAccountError(null)
-    setAccountNotice(null)
-    try {
-      const res = await nativeAuth.refreshIgneous(settings.ipbMemberId, settings.ipbPassHash)
-      if (res.success && res.igneous) {
-        updateSettings({ igneous: res.igneous, useExHentai: true })
-        setAccountNotice(`Retrieved igneous (${res.igneous}) and enabled ExHentai.`)
-      } else {
-        setAccountError(res.error ?? 'Failed to retrieve igneous (Sad panda).')
-      }
-    } catch (e) {
-      setAccountError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setRefreshingIgneous(false)
+  const openCategory = (cat: SettingsCategoryId) => {
+    if (duo.isWideLandscape) {
+      setSelectedCategory(cat)
+    } else {
+      navigation.navigate('SettingsSection', {
+        category: cat,
+        title: CATEGORY_TITLES[cat],
+      })
     }
   }
 
-  const handleCopyAllCookies = () => {
-    const header = getCookieHeader()
-    if (!header) return
-    nativeClipboard.set(header)
-    setAccountError(null)
-    setAccountNotice('Copied cookies to clipboard.')
+  const profileInitial = (settings.userName?.trim()[0] || (loggedIn ? 'E' : 'J')).toUpperCase()
+  const themeSummary =
+    settings.themeMode === 'system' ? 'System' : settings.themeMode === 'dark' ? 'Dark' : 'Light'
+  const readerSummary = settings.autoBookModeInLandscape
+    ? settings.readingOrder === 'rtl'
+      ? 'Book RTL'
+      : 'Book LTR'
+    : 'Single'
+  const feedSummary =
+    settings.defaultFeed.charAt(0).toUpperCase() + settings.defaultFeed.slice(1)
+
+  const sidebarContent = (isSplit: boolean) => (
+    <View layout={{ gap: 18 }}>
+      {/* Apple-style Account Profile Card */}
+      <TapBox
+        onTap={() =>
+          loggedIn ? openCategory('account') : navigation.navigate('Login', { initialTab: 'web' })
+        }
+        layout={{
+          padding: 14,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+        }}
+        style={{
+          background: p.card,
+          cornerRadius: 16,
+        }}
+      >
+        <View
+          layout={{
+            width: 48,
+            height: 48,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          style={{
+            cornerRadius: 24,
+            background: loggedIn ? '#d946ef' : p.blue,
+          }}
+        >
+          <Text fontSize={20} fontWeight="bold" color="#ffffff">
+            {profileInitial}
+          </Text>
+        </View>
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text
+            fontSize={16}
+            fontWeight="semibold"
+            color={p.text}
+            numberOfLines={1}
+          >
+            {loggedIn ? settings.userName || `Member #${settings.ipbMemberId}` : 'Sign in to E-Hentai'}
+          </Text>
+          <Text
+            fontSize={12.5}
+            color={p.secondary}
+            numberOfLines={1}
+          >
+            {loggedIn
+              ? hasIgneous
+                ? settings.useExHentai
+                  ? 'ExHentai Active · Cookies Saved'
+                  : 'E-Hentai Active · Igneous Ready'
+                : 'E-Hentai Signed In'
+              : 'Web Login, Password, or Cookies'}
+          </Text>
+        </View>
+        <Text fontSize={18} fontWeight="semibold" color={p.chevron}>
+          ›
+        </Text>
+      </TapBox>
+
+      {/* Primary Settings Categories (Inset Grouped) */}
+      <InsetGroup
+        rows={[
+          <SidebarCategoryRow
+            glyph="EH"
+            badgeBg="#007aff"
+            title="Account & Site"
+            detail={settings.useExHentai ? 'ExHentai' : 'E-Hentai'}
+            selected={isSplit && selectedCategory === 'account'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('account')}
+          />,
+          <SidebarCategoryRow
+            glyph="Aa"
+            badgeBg="#5856d6"
+            title="Appearance"
+            detail={themeSummary}
+            selected={isSplit && selectedCategory === 'appearance'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('appearance')}
+          />,
+          <SidebarCategoryRow
+            glyph="BK"
+            badgeBg="#ff9500"
+            title="Reader & iPhone Duo"
+            detail={readerSummary}
+            selected={isSplit && selectedCategory === 'reader'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('reader')}
+          />,
+          <SidebarCategoryRow
+            glyph="BR"
+            badgeBg="#34c759"
+            title="Browsing & Comments"
+            detail={feedSummary}
+            selected={isSplit && selectedCategory === 'browsing'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('browsing')}
+          />,
+          <SidebarCategoryRow
+            glyph="DL"
+            badgeBg="#00c7be"
+            title="Downloads & H@H"
+            detail={settings.preferredHHResolution === 'org' ? 'Original' : `${settings.preferredHHResolution}x`}
+            selected={isSplit && selectedCategory === 'downloads'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('downloads')}
+          />,
+        ]}
+      />
+
+      <InsetGroup
+        rows={[
+          <SidebarCategoryRow
+            glyph="i"
+            badgeBg="#8e8e93"
+            title="Storage & About"
+            detail="v0.2.2"
+            selected={isSplit && selectedCategory === 'storage'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('storage')}
+          />,
+        ]}
+      />
+    </View>
+  )
+
+  // Apple iPadOS / iPhone Duo Master-Detail Split View when unfolded in wide landscape
+  if (duo.isWideLandscape) {
+    const usableW = Math.max(600, duo.width - insets.left - insets.right)
+    const leftW = duo.verticalFold
+      ? Math.max(260, Math.min(360, duo.verticalFold.left - insets.left))
+      : Math.min(340, Math.floor(usableW * 0.38))
+    const foldGap = duo.verticalFold ? Math.max(20, duo.verticalFold.width) : 1
+
+    return (
+      <View
+        layout={{
+          flex: 1,
+          flexDirection: 'row',
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+        style={{ background: p.bg }}
+      >
+        {/* Left Sidebar */}
+        <View layout={{ width: leftW }}>
+          <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+            <View layout={{ padding: 16, paddingBottom: insets.bottom + 28 }}>
+              {sidebarContent(true)}
+            </View>
+          </AppScrollView>
+        </View>
+
+        {/* Center Spine / Physical Fold Divider */}
+        <View
+          layout={{ width: foldGap }}
+          style={{ background: duo.verticalFold ? '#000000' : p.separator }}
+        />
+
+        {/* Right Detail Pane */}
+        <View layout={{ flex: 1 }}>
+          <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+            <View layout={{ padding: 20, paddingBottom: insets.bottom + 36, gap: 16 }}>
+              <Text fontSize={22} fontWeight="bold" color={p.text}>
+                {CATEGORY_TITLES[selectedCategory]}
+              </Text>
+              <SettingsCategoryContent category={selectedCategory} />
+            </View>
+          </AppScrollView>
+        </View>
+      </View>
+    )
   }
 
-  const handleCopySingle = (name: string, value: string) => {
-    if (!value) return
-    nativeClipboard.set(`${name}=${value}`)
-    setAccountError(null)
-    setAccountNotice(`Copied ${name} to clipboard.`)
-  }
-
-  const handleLogout = () => {
-    logoutAccount()
-    setAccountError(null)
-    setAccountNotice('Signed out and cleared E-Hentai/ExHentai cookies.')
-  }
-
+  // Standard iOS Inset-Grouped Settings list on Portrait / Outer Display
   return (
     <View
-      layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}
-      style={{ background: theme.bg }}
+      layout={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+      style={{ background: p.bg }}
     >
-      <AppScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
-        <View layout={{ padding: 16, paddingBottom: insets.bottom + 36, gap: 10 }}>
-          {/* ===== 1. ACCOUNT & SITE (EH / EX) ===== */}
-          <SectionHeader title="ACCOUNT & SITE (EH / EX)" />
-
-          <View
-            layout={{ padding: 14, gap: 10 }}
-            style={{ background: theme.surface, cornerRadius: 14, borderColor: theme.border }}
-          >
-            <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={15} fontWeight="bold" color={theme.text}>
-                  {loggedIn ? settings.userName || `Member #${settings.ipbMemberId}` : 'Not Signed In'}
-                </Text>
-                <Text fontSize={12} color={theme.textMuted}>
-                  {loggedIn
-                    ? hasIgneous
-                      ? `Member #${settings.ipbMemberId} · ExHentai igneous active`
-                      : `Member #${settings.ipbMemberId} · E-Hentai active (no igneous yet)`
-                    : 'Sign in with Web Login, Password, or Cookie Paste & Parse'}
-                </Text>
-              </View>
-              <GlassButton
-                label={loggedIn ? 'Switch / Edit' : 'Sign In'}
-                active={!loggedIn}
-                onTap={() => {
-                  setAccountError(null)
-                  setAccountNotice(null)
-                  navigation.navigate('Login')
-                }}
-              />
-            </View>
-
-            {accountNotice ? (
-              <View
-                layout={{ padding: 10 }}
-                style={{ background: 'rgba(37, 99, 235, 0.14)', cornerRadius: 10 }}
-              >
-                <Text fontSize={12} color={theme.accent}>
-                  {accountNotice}
-                </Text>
-              </View>
-            ) : null}
-
-            {accountError ? (
-              <View
-                layout={{ padding: 10 }}
-                style={{ background: 'rgba(220, 38, 38, 0.14)', cornerRadius: 10 }}
-              >
-                <Text fontSize={12} color="#dc2626">
-                  {accountError}
-                </Text>
-              </View>
-            ) : null}
-
-            {loggedIn ? (
-              <View layout={{ gap: 8, marginTop: 2 }}>
-                <CookieRow
-                  name="ipb_member_id"
-                  value={settings.ipbMemberId}
-                  onCopy={() => handleCopySingle('ipb_member_id', settings.ipbMemberId)}
-                />
-                <CookieRow
-                  name="ipb_pass_hash"
-                  value={settings.ipbPassHash}
-                  onCopy={() => handleCopySingle('ipb_pass_hash', settings.ipbPassHash)}
-                />
-                <CookieRow
-                  name="igneous (ExHentai)"
-                  value={settings.igneous}
-                  onCopy={() => handleCopySingle('igneous', settings.igneous)}
-                  rightAction={{
-                    label: refreshingIgneous ? 'Fetching...' : 'Refresh Igneous',
-                    onTap: handleRefreshIgneous,
-                  }}
-                />
-                {settings.sk ? (
-                  <CookieRow
-                    name="sk"
-                    value={settings.sk}
-                    onCopy={() => handleCopySingle('sk', settings.sk)}
-                  />
-                ) : null}
-                <View layout={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                  <GlassButton label="Copy All Cookies" onTap={handleCopyAllCookies} layout={{ flex: 1 }} />
-                  <GlassButton label="Sign Out" onTap={handleLogout} layout={{ flex: 1 }} />
-                </View>
-              </View>
-            ) : (
-              <View layout={{ flexDirection: 'row', gap: 8 }}>
-                <GlassButton
-                  label="Web Login"
-                  active
-                  onTap={() => navigation.navigate('Login', { initialTab: 'web' })}
-                  layout={{ flex: 1 }}
-                />
-                <GlassButton
-                  label="Cookie / Password"
-                  onTap={() => navigation.navigate('Login', { initialTab: 'cookie' })}
-                  layout={{ flex: 1 }}
-                />
-              </View>
-            )}
-          </View>
-
-          <SettingToggleRow
-            title="Use ExHentai"
-            subtitle={
-              hasIgneous
-                ? 'Active — browsing & reading from exhentai.org'
-                : 'Sign in & retrieve an igneous cookie above to browse exhentai.org'
-            }
-            value={settings.useExHentai}
-            onToggle={() => updateSettings({ useExHentai: !settings.useExHentai })}
-          />
-
-          <SettingToggleRow
-            title="Fallback to E-Hentai on Error"
-            subtitle="Automatically retry on e-hentai.org if an ExHentai gallery fails to load"
-            value={settings.redirectToEhOnFallback}
-            onToggle={() => updateSettings({ redirectToEhOnFallback: !settings.redirectToEhOnFallback })}
-          />
-
-          {/* ===== 2. APPEARANCE & STYLE ===== */}
-          <SectionHeader title="APPEARANCE & STYLE" />
-
-          <SettingChoiceRow<ThemeMode>
-            title="Theme Mode"
-            subtitle="Matches iOS Light / Dark mode or forces your preferred theme"
-            value={settings.themeMode}
-            options={[
-              { value: 'system', label: 'System' },
-              { value: 'light', label: 'Light' },
-              { value: 'dark', label: 'Dark' },
-            ]}
-            onSelect={(themeMode) => updateSettings({ themeMode })}
-          />
-
-          <SettingChoiceRow<BrowseListMode>
-            title="Browse List Style"
-            subtitle="Choose between Cover Wall grid, Compact List with tags, or dense Minimal List"
-            value={settings.listMode}
-            options={[
-              { value: 'grid', label: 'Cover Wall (Grid)' },
-              { value: 'compactList', label: 'Compact List' },
-              { value: 'minimalList', label: 'Minimal List' },
-            ]}
-            onSelect={(listMode) => updateSettings({ listMode })}
-          />
-
-          <SettingChoiceRow<number>
-            title="Browse Grid Columns"
-            subtitle="Auto uses 2+2 around the fold in landscape and 2 columns on outer / portrait"
-            value={settings.gridColumns}
-            options={[
-              { value: 0, label: 'Auto' },
-              { value: 2, label: '2' },
-              { value: 3, label: '3' },
-              { value: 4, label: '4' },
-              { value: 5, label: '5' },
-              { value: 6, label: '6' },
-            ]}
-            onSelect={(gridColumns) => updateSettings({ gridColumns })}
-          />
-
-          <SettingChoiceRow<number>
-            title="Detail Page Thumbnail Columns"
-            subtitle="Columns in the Book Dossier page contact sheet"
-            value={settings.detailThumbColumns}
-            options={[
-              { value: 0, label: 'Auto (3)' },
-              { value: 2, label: '2' },
-              { value: 3, label: '3' },
-              { value: 4, label: '4' },
-              { value: 5, label: '5' },
-            ]}
-            onSelect={(detailThumbColumns) => updateSettings({ detailThumbColumns })}
-          />
-
-          {/* ===== 3. READER & IPHONE DUO ===== */}
-          <SectionHeader title="READER & IPHONE DUO" />
-
-          <SettingToggleRow
-            title="Two-Page Book View in Landscape"
-            subtitle="Open landscape uses two-page spread; portrait & outer screen stay single-page"
-            value={settings.autoBookModeInLandscape}
-            onToggle={() => updateSettings({ autoBookModeInLandscape: !settings.autoBookModeInLandscape })}
-          />
-
-          <SettingToggleRow
-            title="Right-to-Left (Manga Order)"
-            subtitle={settings.readingOrder === 'rtl' ? 'Currently Right → Left' : 'Currently Left → Right'}
-            value={settings.readingOrder === 'rtl'}
-            onToggle={() => updateSettings({ readingOrder: settings.readingOrder === 'rtl' ? 'ltr' : 'rtl' })}
-          />
-
-          <SettingToggleRow
-            title="First Page Alone (±1 Shift)"
-            subtitle="Keep cover alone so interior two-page spreads align across the fold"
-            value={settings.firstPageAlone}
-            onToggle={() => updateSettings({ firstPageAlone: !settings.firstPageAlone })}
-          />
-
-          <SettingToggleRow
-            title="Keep Screen Awake While Reading"
-            subtitle="Prevents iOS auto-lock while the Reader is open"
-            value={settings.keepScreenAwake}
-            onToggle={() => updateSettings({ keepScreenAwake: !settings.keepScreenAwake })}
-          />
-
-          <SettingToggleRow
-            title="Show Page Status Pill"
-            subtitle="Displays page number and spread mode badge in the bottom-right corner"
-            value={settings.showReaderStatusBar}
-            onToggle={() => updateSettings({ showReaderStatusBar: !settings.showReaderStatusBar })}
-          />
-
-          <SettingToggleRow
-            title="Invert Left / Right Tap Zones"
-            subtitle="Reverses tap-to-turn direction for one-handed reading"
-            value={settings.invertTapZones}
-            onToggle={() => updateSettings({ invertTapZones: !settings.invertTapZones })}
-          />
-
-          <SettingChoiceRow<number>
-            title="Page Spacing"
-            subtitle="Extra padding around pages in the Reader"
-            value={settings.readerPageSpacing}
-            options={[
-              { value: 0, label: 'None (0 pt)' },
-              { value: 4, label: '4 pt' },
-              { value: 8, label: '8 pt' },
-              { value: 12, label: '12 pt' },
-            ]}
-            onSelect={(readerPageSpacing) => updateSettings({ readerPageSpacing })}
-          />
-
-          <SettingChoiceRow<number>
-            title="Preload Pages Ahead"
-            subtitle="How many upcoming full-res pages to resolve in the background"
-            value={settings.preloadPageCount}
-            options={[
-              { value: 1, label: '1 page' },
-              { value: 2, label: '2 pages' },
-              { value: 3, label: '3 pages' },
-              { value: 5, label: '5 pages' },
-            ]}
-            onSelect={(preloadPageCount) => updateSettings({ preloadPageCount })}
-          />
-
-          <SettingChoiceRow<number>
-            title="Reader Image Width"
-            subtitle="Scale page viewport width inside each pane"
-            value={settings.readerWidthPercent}
-            options={[
-              { value: 100, label: '100%' },
-              { value: 90, label: '90%' },
-              { value: 80, label: '80%' },
-            ]}
-            onSelect={(readerWidthPercent) => updateSettings({ readerWidthPercent })}
-          />
-
-          {/* ===== 4. BROWSING & PREFERENCES ===== */}
-          <SectionHeader title="BROWSING & PREFERENCES" />
-
-          <SettingChoiceRow<FeedSource>
-            title="Default Home Feed"
-            subtitle="Initial feed loaded when opening Browse"
-            value={settings.defaultFeed}
-            options={[
-              { value: 'popular', label: 'Popular' },
-              { value: 'latest', label: 'Latest' },
-              { value: 'watched', label: 'Watched' },
-              { value: 'favorites', label: 'Favorites' },
-            ]}
-            onSelect={(defaultFeed) => updateSettings({ defaultFeed })}
-          />
-
-          <SettingToggleRow
-            title="Auto-Load Next Page"
-            subtitle="Automatically load more galleries as you scroll near the bottom"
-            value={settings.autoLoadMore}
-            onToggle={() => updateSettings({ autoLoadMore: !settings.autoLoadMore })}
-          />
-
-          <SettingToggleRow
-            title="Show Japanese Title on Details"
-            subtitle="Displays original Japanese subtitle beneath the English title when available"
-            value={settings.showJapaneseTitle}
-            onToggle={() => updateSettings({ showJapaneseTitle: !settings.showJapaneseTitle })}
-          />
-
-          <SettingToggleRow
-            title="Show Comments Tab"
-            subtitle="Display community comments alongside the page contact sheet"
-            value={settings.showComments}
-            onToggle={() => updateSettings({ showComments: !settings.showComments })}
-          />
-
-          <SettingToggleRow
-            title="Load All Comments"
-            subtitle="Requests full comment history (hc=1) when opening a gallery"
-            value={settings.showAllComments}
-            onToggle={() => updateSettings({ showAllComments: !settings.showAllComments })}
-          />
-
-          <SettingToggleRow
-            title="Show Tags in Compact List"
-            subtitle="Displays tag pills directly on rows when using Compact List mode"
-            value={settings.showTagsOnList}
-            onToggle={() => updateSettings({ showTagsOnList: !settings.showTagsOnList })}
-          />
-
-          {/* ===== 5. STORAGE, TELEMETRY & ABOUT ===== */}
-          <SectionHeader title="STORAGE, DUO TELEMETRY & ABOUT" />
-
-          <View
-            layout={{ padding: 14, gap: 4 }}
-            style={{ background: theme.surface, cornerRadius: 14, borderColor: theme.border }}
-          >
-            <Text fontSize={12.5} color={theme.text}>
-              {`JHenTai Nitro v0.2.1 (Build 3) · top.jtmonster.jhentai.nitro`}
-            </Text>
-            <Text fontSize={12.5} color={theme.text}>
-              {`Window: ${Math.round(duo.width)} × ${Math.round(duo.height)} pt (@${duo.scale}x)`}
-            </Text>
-            <Text fontSize={12.5} color={theme.text}>
-              Pose: {duo.isWideLandscape ? 'Wide Landscape (Book Mode Ready)' : 'Compact / Portrait'}
-            </Text>
-            <Text fontSize={12.5} color={theme.text}>
-              Vertical Duo Bar: {duo.hasVerticalBar ? 'Detected' : 'Standard Horizontal'}
-            </Text>
-            <Text fontSize={12.5} color={theme.textMuted}>
-              Hinge: {foldSummary}
-            </Text>
-          </View>
-
-          <View layout={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-            <GlassButton label="Clear Cache" onTap={clearImageLoaderCache} layout={{ flex: 1 }} />
-            <GlassButton label="Clear History" onTap={clearHistory} layout={{ flex: 1 }} />
-            <GlassButton
-              label="Reset Prefs"
-              onTap={() => {
-                resetPreferences()
-                setAccountNotice('Reset preferences to defaults (kept your account cookies).')
-              }}
-              layout={{ flex: 1 }}
-            />
-          </View>
+      <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+        <View layout={{ padding: 16, paddingBottom: insets.bottom + 32 }}>
+          {sidebarContent(false)}
         </View>
       </AppScrollView>
     </View>

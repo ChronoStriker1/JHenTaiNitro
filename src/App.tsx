@@ -8,9 +8,11 @@ import exploreIcon from './assets/icons/explore.svg'
 import homeIcon from './assets/icons/home.svg'
 import { BrowseScreen } from './screens/BrowseScreen'
 import { DetailsScreen } from './screens/DetailsScreen'
+import { FiltersScreen } from './screens/FiltersScreen'
+import { GalleryDownloadScreen } from './screens/GalleryDownloadScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { ReaderScreen } from './screens/ReaderScreen'
-import { SettingsScreen } from './screens/SettingsScreen'
+import { SettingsScreen, SettingsSectionScreen } from './screens/SettingsScreen'
 import { ShelfScreen } from './screens/ShelfScreen'
 
 const RootStack = createStackNavigator()
@@ -28,11 +30,21 @@ function BrowseStackScreen() {
         options={{ title: 'JHenTai Nitro' }}
       />
       <BrowseStack.Screen
+        name="Filters"
+        component={FiltersScreen}
+        options={{ title: 'Filters' }}
+      />
+      <BrowseStack.Screen
         name="Details"
         component={DetailsScreen}
         options={({ route }: any) => ({
           title: route.params?.gallery?.title ?? 'Gallery',
         })}
+      />
+      <BrowseStack.Screen
+        name="GalleryDownload"
+        component={GalleryDownloadScreen}
+        options={{ title: 'Download & H@H' }}
       />
     </BrowseStack.Navigator>
   )
@@ -53,6 +65,11 @@ function ShelfStackScreen() {
           title: route.params?.gallery?.title ?? 'Gallery',
         })}
       />
+      <ShelfStack.Screen
+        name="GalleryDownload"
+        component={GalleryDownloadScreen}
+        options={{ title: 'Download & H@H' }}
+      />
     </ShelfStack.Navigator>
   )
 }
@@ -64,6 +81,13 @@ function SettingsStackScreen() {
         name="SettingsHome"
         component={SettingsScreen}
         options={{ title: 'Settings' }}
+      />
+      <SettingsStack.Screen
+        name="SettingsSection"
+        component={SettingsSectionScreen}
+        options={({ route }: any) => ({
+          title: route.params?.title ?? 'Settings',
+        })}
       />
       <SettingsStack.Screen
         name="Login"
