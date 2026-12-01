@@ -44,10 +44,15 @@ export function DetailsScreen() {
         gid: summary.gid,
         token: summary.token,
         thumbPage: 0,
+        showAllComments: store.settings.showAllComments,
         useEx: store.settings.useExHentai,
+        redirectToEhOnFallback: store.settings.redirectToEhOnFallback,
         cookieHeader: getCookieHeader(),
       })
       setDetail(res)
+      if (res.title) {
+        navigation.setOptions?.({ title: res.title })
+      }
       recordHistory({
         ...summary,
         title: res.title || summary.title,
@@ -137,6 +142,11 @@ export function DetailsScreen() {
           <Text fontSize={16} fontWeight="bold" color={theme.text} numberOfLines={3} ellipsizeMode="tail">
             {detail?.title || summary.title}
           </Text>
+          {store.settings.showJapaneseTitle && detail?.japaneseTitle && detail.japaneseTitle !== detail.title ? (
+            <Text fontSize={12} color={theme.textMuted} numberOfLines={2} ellipsizeMode="tail">
+              {detail.japaneseTitle}
+            </Text>
+          ) : null}
           <Text fontSize={12} color={theme.textMuted} numberOfLines={1}>
             {detail?.uploader || summary.uploader || 'Unknown uploader'} · {detail?.publishTime || summary.publishTime}
           </Text>
@@ -216,9 +226,9 @@ export function DetailsScreen() {
   )
 
   const renderPagesGrid = (paneWidth: number) => {
-    const thumbCols = 3
+    const thumbCols = store.settings.detailThumbColumns > 0 ? store.settings.detailThumbColumns : 3
     const gap = 8
-    const thumbW = Math.max(72, Math.floor((paneWidth - 28 - gap * (thumbCols - 1)) / thumbCols))
+    const thumbW = Math.max(64, Math.floor((paneWidth - 28 - gap * (thumbCols - 1)) / thumbCols))
     const thumbH = Math.round(thumbW * 1.42)
     const thumbs = detail?.thumbnails ?? []
     const rows: typeof thumbs[] = []
@@ -387,25 +397,27 @@ export function DetailsScreen() {
                     {`Pages (${detail?.pageCount ?? summary.pageCount})`}
                   </Text>
                 </TapBox>
-                <TapBox
-                  onTap={() => setRightTab('comments')}
-                  layout={{ flex: 1, paddingVertical: 8, alignItems: 'center' }}
-                  style={{
-                    cornerRadius: 9,
-                    background: rightTab === 'comments' ? theme.surface : 'transparent',
-                  }}
-                >
-                  <Text
-                    fontSize={12.5}
-                    fontWeight="semibold"
-                    color={rightTab === 'comments' ? theme.text : theme.textMuted}
+                {store.settings.showComments ? (
+                  <TapBox
+                    onTap={() => setRightTab('comments')}
+                    layout={{ flex: 1, paddingVertical: 8, alignItems: 'center' }}
+                    style={{
+                      cornerRadius: 9,
+                      background: rightTab === 'comments' ? theme.surface : 'transparent',
+                    }}
                   >
-                    {`Comments (${detail?.comments.length ?? 0})`}
-                  </Text>
-                </TapBox>
+                    <Text
+                      fontSize={12.5}
+                      fontWeight="semibold"
+                      color={rightTab === 'comments' ? theme.text : theme.textMuted}
+                    >
+                      {`Comments (${detail?.comments.length ?? 0})`}
+                    </Text>
+                  </TapBox>
+                ) : null}
               </View>
 
-              {rightTab === 'pages' ? renderPagesGrid(rightW) : commentsList}
+              {!store.settings.showComments || rightTab === 'pages' ? renderPagesGrid(rightW) : commentsList}
             </View>
           </AppScrollView>
         </View>
@@ -427,7 +439,7 @@ export function DetailsScreen() {
             {`Pages (${detail?.pageCount ?? summary.pageCount})`}
           </Text>
           {renderPagesGrid(singleW)}
-          {detail && detail.comments.length > 0 ? (
+          {store.settings.showComments && detail && detail.comments.length > 0 ? (
             <View layout={{ gap: 10 }}>
               <Text fontSize={15} fontWeight="bold" color={theme.text}>
                 {`Comments (${detail.comments.length})`}

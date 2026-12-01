@@ -52,4 +52,8 @@ export declare class DuoFold extends HybridObject {
   openWebLogin(): Promise<LoginCookieResult>
   refreshIgneous(ipbMemberId: string, ipbPassHash: string): Promise<IgneousResult>
   clearWebCookies(): void
+  setKeepScreenAwake(enabled: boolean): void
+  setAppearanceMode(mode: string): void
+  startScrollEndObserver(onNearBottom: () => void): void
+  stopScrollEndObserver(): void
 }

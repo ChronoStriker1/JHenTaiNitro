@@ -8,7 +8,7 @@ import {
   View,
 } from 'nitro-ui-renderer'
 import { AppScrollView, GlassButton, RemoteImage, TapBox, ThumbImage, useTheme } from '../components/ui'
-import { useDuoMetrics } from '../services/duo'
+import { setKeepScreenAwake, useDuoMetrics } from '../services/duo'
 import {
   fetchGalleryDetail,
   resolveFullImageUrl,
@@ -102,6 +102,14 @@ export function ReaderScreen() {
   const firstPageAlone = store.settings.firstPageAlone
   const totalPages = Math.max(detail.pageCount, detail.thumbnails.length)
 
+  // Keep screen awake while reading if enabled in Settings
+  useEffect(() => {
+    setKeepScreenAwake(store.settings.keepScreenAwake)
+    return () => {
+      setKeepScreenAwake(false)
+    }
+  }, [store.settings.keepScreenAwake])
+
   // Close companion drawer automatically if folded closed or rotated to portrait
   useEffect(() => {
     if (!duo.isWideLandscape && companionOpen) {
@@ -164,9 +172,13 @@ export function ReaderScreen() {
     return [...pair]
   }, [isBookMode, pageIndex, spreads, currentSpreadIndex])
 
-  // Resolve full-resolution URLs for active pages + prefetch next 2 pages
+  // Resolve full-resolution URLs for active pages + configurable preload ahead count
   useEffect(() => {
-    const targets = new Set<number>([...activePages, pageIndex + 1, pageIndex + 2, pageIndex - 1])
+    const preload = Math.max(1, store.settings.preloadPageCount || 2)
+    const targets = new Set<number>([...activePages, pageIndex - 1])
+    for (let offset = 1; offset <= preload; offset += 1) {
+      targets.add(pageIndex + offset)
+    }
     for (const idx of targets) {
       if (idx < 0 || idx >= totalPages) continue
       if (resolvedUrls[idx] || loadingIndices[idx]) continue
@@ -183,7 +195,7 @@ export function ReaderScreen() {
           setLoadingIndices((prev) => ({ ...prev, [idx]: false }))
         })
     }
-  }, [activePages, pageIndex, totalPages, thumbByIndex, resolvedUrls, loadingIndices])
+  }, [activePages, pageIndex, totalPages, thumbByIndex, resolvedUrls, loadingIndices, store.settings.preloadPageCount])
 
   const goNext = useCallback(() => {
     if (isBookMode) {
@@ -203,23 +215,25 @@ export function ReaderScreen() {
     }
   }, [isBookMode, spreads, currentSpreadIndex, pageIndex])
 
+  const effectiveRtl = store.settings.invertTapZones ? !isRtl : isRtl
+
   const onTapLeftZone = useCallback(() => {
     if (companionOpen) {
       setCompanionOpen(false)
       return
     }
-    if (isRtl) goNext()
+    if (effectiveRtl) goNext()
     else goPrev()
-  }, [companionOpen, isRtl, goNext, goPrev])
+  }, [companionOpen, effectiveRtl, goNext, goPrev])
 
   const onTapRightZone = useCallback(() => {
     if (companionOpen) {
       setCompanionOpen(false)
       return
     }
-    if (isRtl) goPrev()
+    if (effectiveRtl) goPrev()
     else goNext()
-  }, [companionOpen, isRtl, goPrev, goNext])
+  }, [companionOpen, effectiveRtl, goPrev, goNext])
 
   const onTapCenterZone = useCallback(() => {
     if (companionOpen) {
@@ -258,10 +272,14 @@ export function ReaderScreen() {
     if (idx === undefined) {
       return <View layout={{ width, height }} style={{ background: '#050608' }} />
     }
+    const widthScale = Math.max(0.7, Math.min(1, (store.settings.readerWidthPercent || 100) / 100))
+    const pad = Math.max(0, Math.floor((store.settings.readerPageSpacing || 0) / 2))
+    const innerW = Math.max(120, Math.floor((width - pad * 2) * widthScale))
+    const innerH = Math.max(120, height - pad * 2)
     const url = resolvedUrls[idx] ?? thumbByIndex.get(idx)?.thumbUrl
     return (
       <View
-        layout={{ width, height, alignItems: align, justifyContent: 'center' }}
+        layout={{ width, height, padding: pad, alignItems: align, justifyContent: 'center' }}
         style={{ background: '#050608' }}
       >
         {url ? (
@@ -269,7 +287,7 @@ export function ReaderScreen() {
             url={url}
             resizeMode="contain"
             decodeSize="original"
-            layout={{ width, height }}
+            layout={{ width: innerW, height: innerH }}
             style={{ background: '#050608' }}
           />
         ) : (
@@ -402,7 +420,7 @@ export function ReaderScreen() {
       ) : null}
 
       {/* Minimal unobtrusive page badge when HUD & Companion are closed */}
-      {!hudVisible && !companionOpen ? (
+      {store.settings.showReaderStatusBar && !hudVisible && !companionOpen ? (
         <View
           layout={{
             position: 'absolute',

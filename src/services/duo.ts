@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   DuoFold,
   type FoldRect,
@@ -134,6 +134,44 @@ export function dismissKeyboard(): void {
   } catch {
     // ignore
   }
+}
+
+export function setKeepScreenAwake(enabled: boolean): void {
+  try {
+    nativeDuo.setKeepScreenAwake(enabled)
+  } catch {
+    // ignore
+  }
+}
+
+export function setAppearanceMode(mode: 'system' | 'light' | 'dark'): void {
+  try {
+    nativeDuo.setAppearanceMode(mode)
+  } catch {
+    // ignore
+  }
+}
+
+export function useScrollNearBottom(enabled: boolean, onNearBottom: () => void): void {
+  const cbRef = useRef(onNearBottom)
+  cbRef.current = onNearBottom
+  useEffect(() => {
+    if (!enabled) return
+    try {
+      nativeDuo.startScrollEndObserver(() => {
+        cbRef.current()
+      })
+    } catch {
+      // ignore
+    }
+    return () => {
+      try {
+        nativeDuo.stopScrollEndObserver()
+      } catch {
+        // ignore
+      }
+    }
+  }, [enabled])
 }
 
 export const nativeClipboard = {

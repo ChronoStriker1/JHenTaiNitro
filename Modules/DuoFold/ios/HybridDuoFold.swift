@@ -7,6 +7,10 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   private var tracker: DuoDivisionTrackerView?
   private var keyboardHelper: DuoKeyboardDismissHelper?
   private var callback: (any Callback<ScreenMetrics, Void>)?
+  private var scrollEndCallback: (any Callback<(), Void>)?
+  private var scrollPollTimer: Timer?
+  private var lastScrollTriggerTime: TimeInterval = 0
+  private var appearanceMode: String = "system"
   private let defaults = UserDefaults.standard
   private let prefix = "jhentai_nitro_"
 
@@ -133,6 +137,83 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     DispatchQueue.main.async {
       EHAuthService.clearAllWebCookies()
     }
+  }
+
+  func setKeepScreenAwake(enabled: Bool) throws {
+    DispatchQueue.main.async {
+      UIApplication.shared.isIdleTimerDisabled = enabled
+    }
+  }
+
+  func setAppearanceMode(mode: String) throws {
+    self.appearanceMode = mode
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = self.activeWindow() else { return }
+      switch mode {
+      case "light":
+        window.overrideUserInterfaceStyle = .light
+      case "dark":
+        window.overrideUserInterfaceStyle = .dark
+      default:
+        window.overrideUserInterfaceStyle = .unspecified
+      }
+    }
+  }
+
+  func startScrollEndObserver(onNearBottom: any Callback<(), Void>) throws {
+    self.scrollEndCallback = onNearBottom
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.scrollPollTimer?.invalidate()
+      let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.checkScrollNearBottom()
+        }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.scrollPollTimer = timer
+    }
+  }
+
+  func stopScrollEndObserver() throws {
+    self.scrollEndCallback = nil
+    DispatchQueue.main.async { [weak self] in
+      self?.scrollPollTimer?.invalidate()
+      self?.scrollPollTimer = nil
+    }
+  }
+
+  @MainActor
+  private func checkScrollNearBottom() {
+    guard let callback = scrollEndCallback, let window = activeWindow() else { return }
+    let now = Date().timeIntervalSince1970
+    if now - lastScrollTriggerTime < 0.8 { return }
+    if hasVisibleScrollViewNearBottom(in: window, threshold: 700) {
+      lastScrollTriggerTime = now
+      try? callback.callSync()
+    }
+  }
+
+  @MainActor
+  private func hasVisibleScrollViewNearBottom(in view: UIView, threshold: CGFloat) -> Bool {
+    if view.isHidden || view.alpha < 0.01 { return false }
+    if view is WKWebView { return false }
+    if let sv = view as? UIScrollView {
+      let visibleHeight = sv.bounds.height
+      let contentHeight = sv.contentSize.height
+      if visibleHeight > 200 && contentHeight > visibleHeight + 100 {
+        let bottomEdge = sv.contentOffset.y + visibleHeight
+        if bottomEdge >= contentHeight - threshold {
+          return true
+        }
+      }
+    }
+    for sub in view.subviews {
+      if hasVisibleScrollViewNearBottom(in: sub, threshold: threshold) {
+        return true
+      }
+    }
+    return false
   }
 
   @MainActor

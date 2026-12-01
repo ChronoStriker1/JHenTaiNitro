@@ -63,7 +63,80 @@ export function getCategoryColor(category: string): string {
   return CATEGORY_COLORS[category] ?? '#737985'
 }
 
-export type FeedSource = 'popular' | 'latest' | 'manga' | 'doujinshi' | 'artistcg'
+export type FeedSource = 'popular' | 'latest' | 'watched' | 'favorites' | 'manga' | 'doujinshi' | 'artistcg'
+
+export interface SearchFilters {
+  includeDoujinshi: boolean
+  includeManga: boolean
+  includeArtistCG: boolean
+  includeGameCG: boolean
+  includeWestern: boolean
+  includeNonH: boolean
+  includeImageSet: boolean
+  includeCosplay: boolean
+  includeAsianPorn: boolean
+  includeMisc: boolean
+  language: string
+  minimumRating: number
+  pageAtLeast: string
+  pageAtMost: string
+  onlySearchExpunged: boolean
+  onlyWithTorrents: boolean
+  disableLanguageFilter: boolean
+  disableUploaderFilter: boolean
+  disableTagFilter: boolean
+}
+
+export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
+  includeDoujinshi: true,
+  includeManga: true,
+  includeArtistCG: true,
+  includeGameCG: true,
+  includeWestern: true,
+  includeNonH: true,
+  includeImageSet: true,
+  includeCosplay: true,
+  includeAsianPorn: true,
+  includeMisc: true,
+  language: '',
+  minimumRating: 1,
+  pageAtLeast: '',
+  pageAtMost: '',
+  onlySearchExpunged: false,
+  onlyWithTorrents: false,
+  disableLanguageFilter: false,
+  disableUploaderFilter: false,
+  disableTagFilter: false,
+}
+
+export function computeFCats(f: SearchFilters): number {
+  let fCats = 0
+  if (!f.includeMisc) fCats += 1
+  if (!f.includeDoujinshi) fCats += 2
+  if (!f.includeManga) fCats += 4
+  if (!f.includeArtistCG) fCats += 8
+  if (!f.includeGameCG) fCats += 16
+  if (!f.includeImageSet) fCats += 32
+  if (!f.includeCosplay) fCats += 64
+  if (!f.includeAsianPorn) fCats += 128
+  if (!f.includeNonH) fCats += 256
+  if (!f.includeWestern) fCats += 512
+  return fCats
+}
+
+export function countActiveFilters(f: SearchFilters): number {
+  let n = 0
+  if (computeFCats(f) !== 0) n += 1
+  if (f.language.trim()) n += 1
+  if (f.minimumRating > 1) n += 1
+  if (f.pageAtLeast.trim() || f.pageAtMost.trim()) n += 1
+  if (f.onlySearchExpunged) n += 1
+  if (f.onlyWithTorrents) n += 1
+  if (f.disableLanguageFilter) n += 1
+  if (f.disableUploaderFilter) n += 1
+  if (f.disableTagFilter) n += 1
+  return n
+}
 
 function decodeEntities(input: string): string {
   return input
@@ -126,32 +199,71 @@ async function fetchHtml(url: string, cookieHeader?: string): Promise<string> {
 export async function fetchFeed(params: {
   source: FeedSource
   search?: string
+  filters?: SearchFilters
   nextGid?: string
   useEx?: boolean
   cookieHeader?: string
 }): Promise<GalleryFeedResult> {
   const origin = baseOrigin(Boolean(params.useEx))
-  let url: string
+  const f = params.filters ?? DEFAULT_SEARCH_FILTERS
+  const hasFilters = countActiveFilters(f) > 0
+  const rawQuery = params.search?.trim() ?? ''
+  const fullSearchParts: string[] = []
+  if (rawQuery) fullSearchParts.push(rawQuery)
+  if (f.language.trim()) fullSearchParts.push(`language:"${f.language.trim()}"`)
+  const fullSearch = fullSearchParts.join(' ').trim()
 
-  if (params.search && params.search.trim().length > 0) {
-    const q = encodeURIComponent(params.search.trim())
-    url = `${origin}/?f_search=${q}`
+  let basePath: string
+  if (params.source === 'favorites') {
+    basePath = `${origin}/favorites.php`
+  } else if (params.source === 'watched') {
+    basePath = `${origin}/watched`
+  } else if (fullSearch.length > 0 || hasFilters) {
+    // E-Hentai/ExHentai filter params work on `/` (index) and `/watched`
+    basePath = `${origin}/`
   } else if (params.source === 'popular') {
-    url = `${origin}/popular`
+    basePath = `${origin}/popular`
   } else if (params.source === 'manga') {
-    url = `${origin}/manga`
+    basePath = `${origin}/manga`
   } else if (params.source === 'doujinshi') {
-    url = `${origin}/doujinshi`
+    basePath = `${origin}/doujinshi`
   } else if (params.source === 'artistcg') {
-    url = `${origin}/artistcg`
+    basePath = `${origin}/artistcg`
   } else {
-    url = `${origin}/`
+    basePath = `${origin}/`
   }
 
-  if (params.nextGid && params.source !== 'popular') {
-    url += (url.includes('?') ? '&' : '?') + `next=${encodeURIComponent(params.nextGid)}`
+  const queryParams: string[] = []
+  if (fullSearch.length > 0) {
+    queryParams.push(`f_search=${encodeURIComponent(fullSearch)}`)
   }
 
+  const supportsGalleryFilters =
+    params.source !== 'favorites' &&
+    (params.source === 'watched' || fullSearch.length > 0 || hasFilters || params.source === 'latest')
+
+  if (supportsGalleryFilters) {
+    const fCats = computeFCats(f)
+    if (fCats !== 0) queryParams.push(`f_cats=${fCats}`)
+    if (f.onlySearchExpunged) queryParams.push('f_sh=on')
+    if (f.onlyWithTorrents) queryParams.push('f_sto=on')
+    const minP = parseInt(f.pageAtLeast.trim(), 10)
+    const maxP = parseInt(f.pageAtMost.trim(), 10)
+    if (!Number.isNaN(minP) && minP > 0) queryParams.push(`f_spf=${minP}`)
+    if (!Number.isNaN(maxP) && maxP > 0 && (Number.isNaN(minP) || maxP >= minP)) {
+      queryParams.push(`f_spt=${maxP}`)
+    }
+    if (f.minimumRating > 1) queryParams.push(`f_srdd=${f.minimumRating}`)
+    if (f.disableLanguageFilter) queryParams.push('f_sfl=on')
+    if (f.disableUploaderFilter) queryParams.push('f_sfu=on')
+    if (f.disableTagFilter) queryParams.push('f_sft=on')
+  }
+
+  if (params.nextGid && (params.source !== 'popular' || hasFilters || fullSearch.length > 0)) {
+    queryParams.push(`next=${encodeURIComponent(params.nextGid)}`)
+  }
+
+  const url = queryParams.length > 0 ? `${basePath}?${queryParams.join('&')}` : basePath
   const html = await fetchHtml(url, params.cookieHeader)
   return parseGalleryListHtml(html)
 }
@@ -160,8 +272,11 @@ export function parseGalleryListHtml(html: string): GalleryFeedResult {
   const galleries: GallerySummary[] = []
   const seen = new Set<number>()
 
-  // Match gallery card blocks in both extended (gl1e/tr) and thumbnail (gl1t) layouts
-  const blocks = html.split(/(?=<div class="gl1t"|<tr[^>]*><td class="gl1c|<tr[^>]*><td class="gl1e)/g)
+  // Support ALL 4 E-Hentai / ExHentai display layouts:
+  // Thumbnail (gl1t), Compact (gl1c), Extended (gl1e), and Minimal / Minimal+ (gl1m)
+  const blocks = html.split(
+    /(?=<div[^>]*class="[^"]*\bgl1t\b|<tr[^>]*>\s*<td[^>]*class="[^"]*\bgl1[cem]\b)/gi,
+  )
 
   for (const block of blocks) {
     const urlMatch = block.match(/https:\/\/e[x-]hentai\.org\/g\/(\d+)\/([0-9a-f]+)\//i)
@@ -173,35 +288,40 @@ export function parseGalleryListHtml(html: string): GalleryFeedResult {
     const token = urlMatch[2]
     const galleryUrl = urlMatch[0]
 
+    // Match glink anywhere in class list (e.g. class="glink", class="gl4t glname glink", class="glname glink")
     const titleMatch =
-      block.match(/class="glink[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ??
-      block.match(/class="glink[^"]*"[^>]*>([\s\S]*?)<\/span>/i) ??
-      block.match(/title="([^"]+)"[^>]*><img/i)
-    const title = titleMatch ? stripTags(titleMatch[1]) : `Gallery #${gid}`
+      block.match(/class="[^"]*\bglink\b[^"]*"[^>]*>([\s\S]*?)<\/(?:div|span|a)>/i) ??
+      block.match(/<img[^>]+title="([^"]+)"/i) ??
+      block.match(/title="([^"]+)"[^>]*><img/i) ??
+      block.match(/<img[^>]+alt="([^"]+)"/i)
+    const parsedTitle = titleMatch ? stripTags(titleMatch[1]).trim() : ''
+    const title = parsedTitle.length > 0 ? parsedTitle : `Gallery #${gid}`
 
     const imgMatch =
       block.match(/data-src="(https?:\/\/[^"]+)"/i) ??
       block.match(/<img[^>]+src="(https?:\/\/[^"]+)"/i)
     const coverUrl = imgMatch ? decodeEntities(imgMatch[1]) : ''
 
-    const catMatch = block.match(/class="cn[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
+    // Support both .cn (Compact/Extended) and .cs (Thumbnail/Minimal) category badges
+    const catMatch = block.match(/class="[^"]*\b(?:cn|cs)\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
     const category = catMatch ? stripTags(catMatch[1]) : 'Misc'
 
     const pagesMatch = block.match(/(\d+)\s+pages/i)
     const pageCount = pagesMatch ? parseInt(pagesMatch[1], 10) : 0
 
-    const timeMatch = block.match(/id="posted_\d+"[^>]*>([^<]+)</i)
-    const publishTime = timeMatch ? decodeEntities(timeMatch[1]) : ''
+    const timeMatch = block.match(/id="posted_\d+"[^>]*>([\s\S]*?)<\/div>/i) ??
+      block.match(/id="posted_\d+"[^>]*>([^<]+)</i)
+    const publishTime = timeMatch ? stripTags(timeMatch[1]) : ''
 
     const uploaderMatch = block.match(/\/uploader\/[^"]+">([^<]+)<\/a>/i)
     const uploader = uploaderMatch ? decodeEntities(uploaderMatch[1]) : ''
 
-    const ratingMatch = block.match(/class="ir[^"]*"[^>]*style="([^"]+)"/i)
+    const ratingMatch = block.match(/class="[^"]*\bir\b[^"]*"[^>]*style="([^"]+)"/i)
     const rating = ratingMatch ? parseRatingFromStyle(ratingMatch[1]) : 0
 
     const tags: string[] = []
     let language: string | undefined
-    const tagRegex = /class="gt[l]?"[^>]*title="([^"]+)"/gi
+    const tagRegex = /class="[^"]*\bgt[l]?\b[^"]*"[^>]*title="([^"]+)"/gi
     let tm: RegExpExecArray | null
     while ((tm = tagRegex.exec(block)) !== null) {
       const full = decodeEntities(tm[1])
@@ -237,17 +357,44 @@ export async function fetchGalleryDetail(params: {
   gid: number
   token: string
   thumbPage?: number
+  showAllComments?: boolean
   useEx?: boolean
+  redirectToEhOnFallback?: boolean
   cookieHeader?: string
 }): Promise<GalleryDetail> {
-  const origin = baseOrigin(Boolean(params.useEx))
   const queryParts = ['inline_set=ts_l']
   if (params.thumbPage && params.thumbPage > 0) {
     queryParts.push(`p=${params.thumbPage}`)
   }
-  const url = `${origin}/g/${params.gid}/${params.token}/?${queryParts.join('&')}`
-  const html = await fetchHtml(url, params.cookieHeader)
-  return parseGalleryDetailHtml(html, params.gid, params.token, `${origin}/g/${params.gid}/${params.token}/`, params.thumbPage ?? 0)
+  if (params.showAllComments) {
+    queryParts.push('hc=1')
+  }
+  const makeUrl = (useEx: boolean) =>
+    `${baseOrigin(useEx)}/g/${params.gid}/${params.token}/?${queryParts.join('&')}`
+
+  try {
+    const useEx = Boolean(params.useEx)
+    const html = await fetchHtml(makeUrl(useEx), params.cookieHeader)
+    return parseGalleryDetailHtml(
+      html,
+      params.gid,
+      params.token,
+      `${baseOrigin(useEx)}/g/${params.gid}/${params.token}/`,
+      params.thumbPage ?? 0,
+    )
+  } catch (err) {
+    if (params.useEx && params.redirectToEhOnFallback) {
+      const html = await fetchHtml(makeUrl(false), params.cookieHeader)
+      return parseGalleryDetailHtml(
+        html,
+        params.gid,
+        params.token,
+        `${baseOrigin(false)}/g/${params.gid}/${params.token}/`,
+        params.thumbPage ?? 0,
+      )
+    }
+    throw err
+  }
 }
 
 export function parseGalleryDetailHtml(
@@ -257,10 +404,15 @@ export function parseGalleryDetailHtml(
   url: string,
   thumbPage: number,
 ): GalleryDetail {
-  const gnMatch = html.match(/<h1 id="gn">([\s\S]*?)<\/h1>/i)
-  const gjMatch = html.match(/<h1 id="gj">([\s\S]*?)<\/h1>/i)
-  const title = gnMatch ? stripTags(gnMatch[1]) : `Gallery #${gid}`
-  const japaneseTitle = gjMatch ? stripTags(gjMatch[1]) || undefined : undefined
+  const gnMatch = html.match(/<h1[^>]*id="gn"[^>]*>([\s\S]*?)<\/h1>/i)
+  const gjMatch = html.match(/<h1[^>]*id="gj"[^>]*>([\s\S]*?)<\/h1>/i)
+  const docTitleMatch = html.match(/<title>([\s\S]*?)<\/title>/i)
+  const cleanedDocTitle = docTitleMatch
+    ? stripTags(docTitleMatch[1]).replace(/\s*-\s*(?:E-Hentai Galleries|ExHentai\.org)\s*$/i, '').trim()
+    : ''
+  const gnTitle = gnMatch ? stripTags(gnMatch[1]).trim() : ''
+  const japaneseTitle = gjMatch ? stripTags(gjMatch[1]).trim() || undefined : undefined
+  const title = gnTitle || japaneseTitle || cleanedDocTitle || `Gallery #${gid}`
 
   const coverMatch =
     html.match(/id="gd1"[\s\S]*?url\(([^)]+)\)/i) ??

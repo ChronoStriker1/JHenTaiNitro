@@ -18,6 +18,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.2.1",
+          "buildVersion": "3",
+          "date": "2026-12-01T21:02:00Z",
+          "localizedDescription": "Major browsing, filters, settings & layout update.\n\n- Fixed gallery title & category parsing across all 4 E-Hentai/ExHentai account display layouts (Thumbnail, Compact, Extended, Minimal) so real doujin titles always show instead of Gallery #ID\n- Added full JHenTai Filters panel in Browse (all 10 categories with f_cats bitmask, Language, Minimum Rating, Page Count range, Expunged/Torrents/Filter overrides, plus Watched & Favorites feeds)\n- Added automatic infinite-scroll pagination (auto-loads the next page of galleries as you scroll)\n- Added full English-focused Settings from original JHenTai (Theme Mode, Browse List Styles, Grid & Detail Columns, Keep Screen Awake, Page Spacing, Preload Count, Reader Width, Invert Tap Zones, Japanese Title & Comment controls)\n- Renamed Shelf to Bookmarks and fixed top navigation bar overlap in both two-pane and single-column layouts",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.2.1/JHenTaiNitro-0.2.1.ipa",
+          "size": 16168757,
+          "sha256": "b0468293217a05cbb3215b7f838ecc1a0feb5be6599368434197202d0f8eaffb",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.2.0",
           "buildVersion": "2",
           "date": "2026-12-01T20:42:00Z",

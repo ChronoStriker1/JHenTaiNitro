@@ -44,7 +44,7 @@ function ShelfStackScreen() {
       <ShelfStack.Screen
         name="ShelfHome"
         component={ShelfScreen}
-        options={{ title: 'Shelf' }}
+        options={{ title: 'Bookmarks' }}
       />
       <ShelfStack.Screen
         name="ShelfDetails"
@@ -88,7 +88,7 @@ function MainTabs() {
         }}
       />
       <Tab.Screen
-        name="Shelf"
+        name="Bookmarks"
         component={ShelfStackScreen}
         options={{
           tabBarIcon: Platform.select({

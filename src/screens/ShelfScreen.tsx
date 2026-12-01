@@ -60,10 +60,10 @@ export function ShelfScreen() {
       style={{ background: theme.surface, cornerRadius: 16 }}
     >
       <Text fontSize={15} fontWeight="bold" color={theme.text}>
-        Your Shelf is empty
+        No bookmarks or history yet
       </Text>
       <Text fontSize={12.5} color={theme.textMuted}>
-        Open any gallery from Browse to track progress & build your reading shelf.
+        Save galleries or start reading from Browse to track progress here.
       </Text>
     </View>
   )
@@ -107,11 +107,17 @@ export function ShelfScreen() {
 
     return (
       <View
-        layout={{ flex: 1, flexDirection: 'row', paddingLeft: insets.left, paddingRight: insets.right }}
+        layout={{
+          flex: 1,
+          flexDirection: 'row',
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
         style={{ background: theme.bg }}
       >
         <View layout={{ width: leftW }}>
-          <AppScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
+          <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
             <View layout={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 16 }}>
               <Text fontSize={16} fontWeight="bold" color={theme.text}>
                 Continue Reading
@@ -132,7 +138,7 @@ export function ShelfScreen() {
         <View layout={{ width: foldGap }} style={{ background: duo.verticalFold ? '#000000' : theme.border }} />
 
         <View layout={{ flex: 1 }}>
-          <AppScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
+          <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
             <View layout={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 12 }}>
               <Text fontSize={16} fontWeight="bold" color={theme.text}>
                 {`Recent History (${store.history.length})`}
@@ -151,14 +157,19 @@ export function ShelfScreen() {
     )
   }
 
-  // Outer Display / Portrait single-column fast-resume shelf
+  // Outer Display / Portrait single-column Bookmarks & History
   const contentW = Math.max(280, duo.width - insets.left - insets.right - 28)
   return (
     <View
-      layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}
+      layout={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
       style={{ background: theme.bg }}
     >
-      <AppScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
+      <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
         <View layout={{ padding: 14, paddingBottom: insets.bottom + 28, gap: 16 }}>
           <Text fontSize={16} fontWeight="bold" color={theme.text}>
             Continue Reading

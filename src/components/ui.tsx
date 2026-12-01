@@ -33,6 +33,7 @@ export function AppScrollView({
 }
 import { getCategoryColor, type GalleryPageThumb, type GallerySummary } from '../services/ehApi'
 import { getRemoteImageLoader, getThumbImageLoader } from '../services/imageCache'
+import { useAppStore } from '../services/store'
 
 export interface ThemeColors {
   dark: boolean
@@ -48,7 +49,14 @@ export interface ThemeColors {
 }
 
 export function useTheme(): ThemeColors {
-  const dark = useColorScheme() === 'dark'
+  const systemDark = useColorScheme() === 'dark'
+  const { settings } = useAppStore()
+  const dark =
+    settings.themeMode === 'dark'
+      ? true
+      : settings.themeMode === 'light'
+        ? false
+        : systemDark
   return useMemo(
     () =>
       dark
@@ -305,6 +313,108 @@ export function GalleryCoverCard({
           {gallery.uploader || gallery.language || gallery.publishTime}
           {progressPage && progressPage > 0 ? ` · P${progressPage + 1}` : ''}
         </Text>
+      </View>
+    </TapBox>
+  )
+}
+
+export function GalleryListRow({
+  gallery,
+  compact,
+  showTags,
+  progressPage,
+  onPress,
+}: {
+  gallery: GallerySummary
+  compact?: boolean
+  showTags?: boolean
+  progressPage?: number
+  onPress: () => void
+}) {
+  const theme = useTheme()
+  const catColor = getCategoryColor(gallery.category)
+  const coverW = compact ? 92 : 56
+  const coverH = compact ? 128 : 78
+
+  return (
+    <TapBox
+      onTap={onPress}
+      layout={{
+        flexDirection: 'row',
+        gap: 12,
+        padding: compact ? 10 : 8,
+        alignItems: 'flex-start',
+      }}
+      style={{
+        background: theme.surface,
+        cornerRadius: 14,
+        borderColor: theme.border,
+      }}
+    >
+      <RemoteImage
+        url={gallery.coverUrl}
+        layout={{ width: coverW, height: coverH }}
+        style={{ cornerRadius: 9 }}
+        resizeMode="cover"
+      />
+      <View layout={{ flex: 1, gap: compact ? 6 : 4 }}>
+        <Text
+          fontSize={compact ? 14 : 13}
+          fontWeight="semibold"
+          color={theme.text}
+          numberOfLines={2}
+          ellipsizeMode="tail"
+        >
+          {gallery.title}
+        </Text>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+          <View
+            layout={{ paddingHorizontal: 6, paddingVertical: 2 }}
+            style={{ cornerRadius: 6, background: catColor }}
+          >
+            <Text fontSize={10.5} fontWeight="bold" color="#ffffff">
+              {gallery.category}
+            </Text>
+          </View>
+          {gallery.pageCount > 0 ? (
+            <Text fontSize={11.5} color={theme.textMuted}>
+              {`${gallery.pageCount}P`}
+            </Text>
+          ) : null}
+          {gallery.rating > 0 ? (
+            <Text fontSize={11.5} fontWeight="semibold" color={theme.accent}>
+              {`★ ${gallery.rating.toFixed(1)}`}
+            </Text>
+          ) : null}
+          {gallery.uploader ? (
+            <Text fontSize={11.5} color={theme.textMuted} numberOfLines={1}>
+              {gallery.uploader}
+            </Text>
+          ) : null}
+          {progressPage && progressPage > 0 ? (
+            <Text fontSize={11.5} fontWeight="semibold" color={theme.accent}>
+              {`P${progressPage + 1}`}
+            </Text>
+          ) : null}
+        </View>
+        {compact && showTags && gallery.tags.length > 0 ? (
+          <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
+            {gallery.tags.slice(0, 6).map((t) => {
+              const label = t.includes(':') ? t.split(':').slice(1).join(':') : t
+              return (
+                <View
+                  key={t}
+                  layout={{ paddingHorizontal: 6, paddingVertical: 2 }}
+                  style={{ cornerRadius: 6, background: theme.surfaceAlt }}
+                >
+                  <Text fontSize={10.5} color={theme.textMuted} numberOfLines={1}>
+                    {label}
+                  </Text>
+                </View>
+              )
+            })}
+          </View>
+        ) : null}
       </View>
     </TapBox>
   )

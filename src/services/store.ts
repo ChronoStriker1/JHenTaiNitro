@@ -1,41 +1,94 @@
 import { useSyncExternalStore } from 'react'
-import { isValidIgneous, nativeAuth, nativeStorage, type LoginCookieResult } from './duo'
-import type { GallerySummary } from './ehApi'
+import {
+  isValidIgneous,
+  nativeAuth,
+  nativeStorage,
+  setAppearanceMode,
+  type LoginCookieResult,
+} from './duo'
+import {
+  DEFAULT_SEARCH_FILTERS,
+  type FeedSource,
+  type GallerySummary,
+  type SearchFilters,
+} from './ehApi'
 import { setImageCookieHeader } from './imageCache'
 
 export interface HistoryItem extends GallerySummary {
   lastReadAt: number
 }
 
+export type ThemeMode = 'system' | 'light' | 'dark'
+export type BrowseListMode = 'grid' | 'compactList' | 'minimalList'
+
 export interface AppSettings {
-  autoBookModeInLandscape: boolean
-  readingOrder: 'rtl' | 'ltr'
-  firstPageAlone: boolean
+  // Account & Site
   useExHentai: boolean
+  redirectToEhOnFallback: boolean
   userName: string
   ipbMemberId: string
   ipbPassHash: string
   igneous: string
   sk: string
+  // Appearance & Style
+  themeMode: ThemeMode
+  listMode: BrowseListMode
+  gridColumns: number // 0 = Auto (fold-aware 4/2)
+  detailThumbColumns: number // 0 = Auto (3)
+  // Reader & iPhone Duo
+  autoBookModeInLandscape: boolean
+  readingOrder: 'rtl' | 'ltr'
+  firstPageAlone: boolean
+  keepScreenAwake: boolean
+  showReaderStatusBar: boolean
+  invertTapZones: boolean
+  readerPageSpacing: number // 0 | 4 | 8 | 12
+  preloadPageCount: number // 1 | 2 | 3 | 5
+  readerWidthPercent: number // 100 | 90 | 80
+  // Browsing & Preferences
+  defaultFeed: FeedSource
+  autoLoadMore: boolean
+  showJapaneseTitle: boolean
+  showComments: boolean
+  showAllComments: boolean
+  showTagsOnList: boolean
 }
 
 interface StoreState {
   settings: AppSettings
+  filters: SearchFilters
   history: HistoryItem[]
   bookmarks: GallerySummary[]
   readProgress: Record<string, number>
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
-  autoBookModeInLandscape: true,
-  readingOrder: 'rtl',
-  firstPageAlone: true,
+export const DEFAULT_SETTINGS: AppSettings = {
   useExHentai: false,
+  redirectToEhOnFallback: true,
   userName: '',
   ipbMemberId: '',
   ipbPassHash: '',
   igneous: '',
   sk: '',
+  themeMode: 'system',
+  listMode: 'grid',
+  gridColumns: 0,
+  detailThumbColumns: 0,
+  autoBookModeInLandscape: true,
+  readingOrder: 'rtl',
+  firstPageAlone: true,
+  keepScreenAwake: true,
+  showReaderStatusBar: true,
+  invertTapZones: false,
+  readerPageSpacing: 0,
+  preloadPageCount: 2,
+  readerWidthPercent: 100,
+  defaultFeed: 'popular',
+  autoLoadMore: true,
+  showJapaneseTitle: true,
+  showComments: true,
+  showAllComments: false,
+  showTagsOnList: true,
 }
 
 function buildCookieHeader(s: AppSettings): string {
@@ -49,12 +102,14 @@ function buildCookieHeader(s: AppSettings): string {
 
 let state: StoreState = {
   settings: { ...DEFAULT_SETTINGS, ...nativeStorage.getJson<Partial<AppSettings>>('settings', {}) },
+  filters: { ...DEFAULT_SEARCH_FILTERS, ...nativeStorage.getJson<Partial<SearchFilters>>('filters', {}) },
   history: nativeStorage.getJson<HistoryItem[]>('history', []),
   bookmarks: nativeStorage.getJson<GallerySummary[]>('bookmarks', []),
   readProgress: nativeStorage.getJson<Record<string, number>>('readProgress', {}),
 }
 
 setImageCookieHeader(buildCookieHeader(state.settings))
+setAppearanceMode(state.settings.themeMode)
 
 const listeners = new Set<() => void>()
 
@@ -88,6 +143,36 @@ export function updateSettings(patch: Partial<AppSettings>): void {
   state = { ...state, settings: next }
   nativeStorage.setJson('settings', next)
   setImageCookieHeader(buildCookieHeader(next))
+  if (patch.themeMode !== undefined) {
+    setAppearanceMode(patch.themeMode)
+  }
+  emit()
+}
+
+export function resetPreferences(): void {
+  const s = state.settings
+  updateSettings({
+    ...DEFAULT_SETTINGS,
+    // Preserve account credentials & ExHentai toggle
+    useExHentai: s.useExHentai,
+    userName: s.userName,
+    ipbMemberId: s.ipbMemberId,
+    ipbPassHash: s.ipbPassHash,
+    igneous: s.igneous,
+    sk: s.sk,
+  })
+}
+
+export function updateFilters(patch: Partial<SearchFilters>): void {
+  const next = { ...state.filters, ...patch }
+  state = { ...state, filters: next }
+  nativeStorage.setJson('filters', next)
+  emit()
+}
+
+export function resetFilters(): void {
+  state = { ...state, filters: { ...DEFAULT_SEARCH_FILTERS } }
+  nativeStorage.setJson('filters', state.filters)
   emit()
 }
 
@@ -118,7 +203,7 @@ export function logoutAccount(): void {
 export function recordHistory(gallery: GallerySummary): void {
   const filtered = state.history.filter((h) => h.gid !== gallery.gid)
   const item: HistoryItem = { ...gallery, lastReadAt: Date.now() }
-  const next = [item, ...filtered].slice(0, 40)
+  const next = [item, ...filtered].slice(0, 60)
   state = { ...state, history: next }
   nativeStorage.setJson('history', next)
   emit()

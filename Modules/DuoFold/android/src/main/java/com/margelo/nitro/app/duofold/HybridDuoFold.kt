@@ -98,6 +98,14 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun clearWebCookies() {}
 
+  override fun setKeepScreenAwake(enabled: Boolean) {}
+
+  override fun setAppearanceMode(mode: String) {}
+
+  override fun startScrollEndObserver(onNearBottom: Callback<() -> Unit>) {}
+
+  override fun stopScrollEndObserver() {}
+
   companion object : HybridDuoFoldSpec.Companion {
     override fun constructor() = HybridDuoFold()
   }
