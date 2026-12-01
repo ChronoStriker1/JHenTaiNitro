@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { nativeStorage } from './duo'
+import { isValidIgneous, nativeAuth, nativeStorage, type LoginCookieResult } from './duo'
 import type { GallerySummary } from './ehApi'
 import { setImageCookieHeader } from './imageCache'
 
@@ -12,9 +12,11 @@ export interface AppSettings {
   readingOrder: 'rtl' | 'ltr'
   firstPageAlone: boolean
   useExHentai: boolean
+  userName: string
   ipbMemberId: string
   ipbPassHash: string
   igneous: string
+  sk: string
 }
 
 interface StoreState {
@@ -29,16 +31,19 @@ const DEFAULT_SETTINGS: AppSettings = {
   readingOrder: 'rtl',
   firstPageAlone: true,
   useExHentai: false,
+  userName: '',
   ipbMemberId: '',
   ipbPassHash: '',
   igneous: '',
+  sk: '',
 }
 
 function buildCookieHeader(s: AppSettings): string {
   const parts: string[] = []
   if (s.ipbMemberId.trim()) parts.push(`ipb_member_id=${s.ipbMemberId.trim()}`)
   if (s.ipbPassHash.trim()) parts.push(`ipb_pass_hash=${s.ipbPassHash.trim()}`)
-  if (s.igneous.trim()) parts.push(`igneous=${s.igneous.trim()}`)
+  if (isValidIgneous(s.igneous)) parts.push(`igneous=${s.igneous.trim()}`)
+  if (s.sk.trim()) parts.push(`sk=${s.sk.trim()}`)
   return parts.join('; ')
 }
 
@@ -74,12 +79,40 @@ export function getCookieHeader(): string {
   return buildCookieHeader(state.settings)
 }
 
+export function hasLoggedIn(s: AppSettings = state.settings): boolean {
+  return s.ipbMemberId.trim().length > 0 && s.ipbPassHash.trim().length > 0
+}
+
 export function updateSettings(patch: Partial<AppSettings>): void {
   const next = { ...state.settings, ...patch }
   state = { ...state, settings: next }
   nativeStorage.setJson('settings', next)
   setImageCookieHeader(buildCookieHeader(next))
   emit()
+}
+
+export function applyLoginResult(result: LoginCookieResult): void {
+  const igneous = isValidIgneous(result.igneous) ? result.igneous!.trim() : ''
+  updateSettings({
+    ipbMemberId: result.ipbMemberId?.trim() ?? '',
+    ipbPassHash: result.ipbPassHash?.trim() ?? '',
+    igneous,
+    sk: result.sk?.trim() ?? '',
+    userName: result.userName?.trim() || 'EHUser',
+    useExHentai: igneous.length > 0 ? true : state.settings.useExHentai,
+  })
+}
+
+export function logoutAccount(): void {
+  nativeAuth.clearWebCookies()
+  updateSettings({
+    userName: '',
+    ipbMemberId: '',
+    ipbPassHash: '',
+    igneous: '',
+    sk: '',
+    useExHentai: false,
+  })
 }
 
 export function recordHistory(gallery: GallerySummary): void {

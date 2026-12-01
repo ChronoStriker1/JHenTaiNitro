@@ -17,6 +17,22 @@ export interface ScreenMetrics {
   folds: FoldRect[]
 }
 
+export interface LoginCookieResult {
+  success: boolean
+  ipbMemberId?: string
+  ipbPassHash?: string
+  igneous?: string
+  sk?: string
+  userName?: string
+  error?: string
+}
+
+export interface IgneousResult {
+  success: boolean
+  igneous?: string
+  error?: string
+}
+
 @iOS({ language: 'swift', implementation: { className: 'HybridDuoFold' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridDuoFold' } })
 export declare class DuoFold extends HybridObject {
@@ -27,4 +43,13 @@ export declare class DuoFold extends HybridObject {
   getStorage(key: string): string | undefined
   setStorage(key: string, value: string): void
   removeStorage(key: string): void
+  dismissKeyboard(): void
+  getClipboard(): string | undefined
+  setClipboard(text: string): void
+  loginWithPassword(username: string, password: string): Promise<LoginCookieResult>
+  verifyCookiesOnline(ipbMemberId: string, ipbPassHash: string, igneous: string): Promise<LoginCookieResult>
+  verifyCookiesViaWebView(ipbMemberId: string, ipbPassHash: string, igneous: string): Promise<LoginCookieResult>
+  openWebLogin(): Promise<LoginCookieResult>
+  refreshIgneous(ipbMemberId: string, ipbPassHash: string): Promise<IgneousResult>
+  clearWebCookies(): void
 }

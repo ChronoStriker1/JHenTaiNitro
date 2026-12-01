@@ -1,1 +1,7 @@
-export { DuoFold, type FoldRect, type ScreenMetrics } from './DuoFold.nitro'
+export {
+  DuoFold,
+  type FoldRect,
+  type IgneousResult,
+  type LoginCookieResult,
+  type ScreenMetrics,
+} from './DuoFold.nitro'

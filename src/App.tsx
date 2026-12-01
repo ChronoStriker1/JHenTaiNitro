@@ -8,6 +8,7 @@ import exploreIcon from './assets/icons/explore.svg'
 import homeIcon from './assets/icons/home.svg'
 import { BrowseScreen } from './screens/BrowseScreen'
 import { DetailsScreen } from './screens/DetailsScreen'
+import { LoginScreen } from './screens/LoginScreen'
 import { ReaderScreen } from './screens/ReaderScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { ShelfScreen } from './screens/ShelfScreen'
@@ -63,6 +64,11 @@ function SettingsStackScreen() {
         name="SettingsHome"
         component={SettingsScreen}
         options={{ title: 'Settings' }}
+      />
+      <SettingsStack.Screen
+        name="Login"
+        component={LoginScreen}
+        options={{ title: 'Account Login' }}
       />
     </SettingsStack.Navigator>
   )

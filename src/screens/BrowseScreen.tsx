@@ -8,7 +8,7 @@ import {
   type TextInputRef,
 } from 'nitro-ui-renderer'
 import { AppScrollView, GalleryCoverCard, GlassButton, TapBox, useTheme } from '../components/ui'
-import { useDuoMetrics } from '../services/duo'
+import { dismissKeyboard, useDuoMetrics } from '../services/duo'
 import { fetchFeed, type FeedSource, type GallerySummary } from '../services/ehApi'
 import { getCookieHeader, useAppStore } from '../services/store'
 
@@ -75,7 +75,14 @@ export function BrowseScreen() {
 
   useEffect(() => {
     loadFeed({ reset: true, src: source, query: committedSearch })
-  }, [source, committedSearch, store.settings.useExHentai])
+  }, [
+    source,
+    committedSearch,
+    store.settings.useExHentai,
+    store.settings.ipbMemberId,
+    store.settings.ipbPassHash,
+    store.settings.igneous,
+  ])
 
   const openDetails = useCallback(
     (gallery: GallerySummary) => {
@@ -111,6 +118,7 @@ export function BrowseScreen() {
 
   const handleSearchSubmit = useCallback(() => {
     searchInputRef.current?.blur()
+    dismissKeyboard()
     setCommittedSearch(searchText.trim())
   }, [searchText])
 

@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react'
-import { DuoFold, type FoldRect, type ScreenMetrics } from 'app-duofold'
+import {
+  DuoFold,
+  type FoldRect,
+  type IgneousResult,
+  type LoginCookieResult,
+  type ScreenMetrics,
+} from 'app-duofold'
 
 const nativeDuo = new DuoFold()
+
+export type { IgneousResult, LoginCookieResult }
 
 export interface DuoLayoutState {
   width: number
@@ -118,6 +126,82 @@ export function useDuoMetrics(): DuoLayoutState {
     }
   }, [])
   return state
+}
+
+export function dismissKeyboard(): void {
+  try {
+    nativeDuo.dismissKeyboard()
+  } catch {
+    // ignore
+  }
+}
+
+export const nativeClipboard = {
+  get(): string | undefined {
+    try {
+      return nativeDuo.getClipboard()
+    } catch {
+      return undefined
+    }
+  },
+  set(text: string): void {
+    try {
+      nativeDuo.setClipboard(text)
+    } catch {
+      // ignore
+    }
+  },
+}
+
+export interface ParsedCookies {
+  ipbMemberId?: string
+  ipbPassHash?: string
+  igneous?: string
+  sk?: string
+}
+
+export function parseCookieString(raw: string): ParsedCookies {
+  const ipbMemberId = raw.match(/ipb_member_id[=:]\s*([a-zA-Z0-9_-]+)/i)?.[1]
+  const ipbPassHash = raw.match(/ipb_pass_hash[=:]\s*([a-zA-Z0-9_-]+)/i)?.[1]
+  const igneous = raw.match(/igneous[=:]\s*([a-zA-Z0-9_-]+)/i)?.[1]
+  const sk = raw.match(/\bsk[=:]\s*([a-zA-Z0-9_-]+)/i)?.[1]
+  return { ipbMemberId, ipbPassHash, igneous, sk }
+}
+
+export function isValidIgneous(value?: string): boolean {
+  if (!value) return false
+  const v = value.trim().toLowerCase()
+  return v.length > 0 && v !== 'null' && v !== 'mystery' && v !== 'deleted'
+}
+
+export const nativeAuth = {
+  loginWithPassword(username: string, password: string): Promise<LoginCookieResult> {
+    dismissKeyboard()
+    return nativeDuo.loginWithPassword(username, password)
+  },
+  verifyCookiesOnline(ipbMemberId: string, ipbPassHash: string, igneous: string): Promise<LoginCookieResult> {
+    dismissKeyboard()
+    return nativeDuo.verifyCookiesOnline(ipbMemberId, ipbPassHash, igneous)
+  },
+  verifyCookiesViaWebView(ipbMemberId: string, ipbPassHash: string, igneous: string): Promise<LoginCookieResult> {
+    dismissKeyboard()
+    return nativeDuo.verifyCookiesViaWebView(ipbMemberId, ipbPassHash, igneous)
+  },
+  openWebLogin(): Promise<LoginCookieResult> {
+    dismissKeyboard()
+    return nativeDuo.openWebLogin()
+  },
+  refreshIgneous(ipbMemberId: string, ipbPassHash: string): Promise<IgneousResult> {
+    dismissKeyboard()
+    return nativeDuo.refreshIgneous(ipbMemberId, ipbPassHash)
+  },
+  clearWebCookies(): void {
+    try {
+      nativeDuo.clearWebCookies()
+    } catch {
+      // ignore
+    }
+  },
 }
 
 export const nativeStorage = {
