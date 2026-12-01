@@ -157,30 +157,43 @@ export function DetailsScreen() {
       </View>
 
       {/* Primary CTA buttons */}
-      <View layout={{ flexDirection: 'row', gap: 8 }}>
-        <GlassButton
-          label={progressIdx > 0 ? `Resume P${progressIdx + 1}` : 'Read'}
-          active
-          onTap={() => openReader(progressIdx)}
-          layout={{ flex: 1, height: 42 }}
-        />
-        {progressIdx > 0 ? (
-          <GlassButton label="P1" onTap={() => openReader(0)} layout={{ height: 42 }} />
-        ) : null}
-        <GlassButton
-          label="H@H / DL"
-          onTap={() => {
-            if (detail) {
-              navigation.navigate('GalleryDownload', { detail })
-            }
-          }}
-          layout={{ height: 42 }}
-        />
-        <GlassButton
-          label={bookmarked ? 'Saved ★' : 'Save'}
-          onTap={() => toggleBookmark(detail ?? summary)}
-          layout={{ height: 42 }}
-        />
+      <View layout={{ gap: 8 }}>
+        <View layout={{ flexDirection: 'row', gap: 8 }}>
+          <GlassButton
+            label={progressIdx > 0 ? `Resume P${progressIdx + 1}` : 'Read'}
+            active
+            onTap={() => openReader(progressIdx)}
+            layout={{ flex: 1, height: 42 }}
+          />
+          {progressIdx > 0 ? (
+            <GlassButton label="P1" onTap={() => openReader(0)} layout={{ height: 42 }} />
+          ) : null}
+          <GlassButton
+            label={bookmarked ? 'Saved ★' : 'Save'}
+            onTap={() => toggleBookmark(detail ?? summary)}
+            layout={{ height: 42 }}
+          />
+        </View>
+        <View layout={{ flexDirection: 'row', gap: 8 }}>
+          <GlassButton
+            label={detail ? `Comments (${detail.comments.length})` : 'Comments'}
+            onTap={() => {
+              if (detail) {
+                navigation.navigate('GalleryComments', { detail })
+              }
+            }}
+            layout={{ flex: 1, height: 40 }}
+          />
+          <GlassButton
+            label="H@H / DL"
+            onTap={() => {
+              if (detail) {
+                navigation.navigate('GalleryDownload', { detail })
+              }
+            }}
+            layout={{ flex: 1, height: 40 }}
+          />
+        </View>
       </View>
 
       {loading && !detail ? (
@@ -341,6 +354,11 @@ export function DetailsScreen() {
                 {c.score}
               </Text>
             </View>
+            {c.time ? (
+              <Text fontSize={10.5} color={theme.textMuted}>
+                {c.time}
+              </Text>
+            ) : null}
             <Text fontSize={12.5} lineHeight={18} color={theme.text}>
               {c.text}
             </Text>

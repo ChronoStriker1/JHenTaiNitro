@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigation } from 'nitro-ui-navigation'
 import { Text, TextInput, useSafeAreaInsets, View, type TextInputRef } from 'nitro-ui-renderer'
 import { AppScrollView, TapBox, useTheme } from '../components/ui'
@@ -123,6 +123,18 @@ export function FiltersScreen() {
     ...store.filters,
     languages: [...store.filters.languages],
   })
+  const draftRef = useRef<SearchFilters>(draft)
+  draftRef.current = draft
+  const initialSigRef = useRef<string>(JSON.stringify(store.filters))
+  const committedRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    return () => {
+      if (!committedRef.current && JSON.stringify(draftRef.current) !== initialSigRef.current) {
+        updateFilters(draftRef.current)
+      }
+    }
+  }, [])
 
   const minPageRef = useRef<TextInputRef | null>(null)
   const maxPageRef = useRef<TextInputRef | null>(null)
@@ -161,13 +173,16 @@ export function FiltersScreen() {
 
   const handleApply = () => {
     dismissKeyboard()
-    updateFilters(draft)
+    committedRef.current = true
+    updateFilters(draftRef.current)
     navigation.goBack()
   }
 
   const handleReset = () => {
     dismissKeyboard()
-    setDraft({ ...DEFAULT_SEARCH_FILTERS, languages: [] })
+    const fresh: SearchFilters = { ...DEFAULT_SEARCH_FILTERS, languages: [] }
+    draftRef.current = fresh
+    setDraft(fresh)
     minPageRef.current?.setText('')
     maxPageRef.current?.setText('')
     resetFilters()

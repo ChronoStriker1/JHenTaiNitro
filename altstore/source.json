@@ -18,6 +18,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.2.3",
+          "buildVersion": "5",
+          "date": "2026-12-01T22:22:00Z",
+          "localizedDescription": "Dedicated Comments button & screen + filtered pagination fix.\n\n- Added a dedicated Comments (N) button beside H@H / DL on every gallery's details page (accessible in both Portrait/Outer Display and unfolded iPhone Duo)\n- Added an Apple inset-grouped Gallery Comments screen displaying author, Uploader badge, timestamp, score pill, properly formatted multi-line comment bodies, Load All Comments (?hc=1), Refresh Comments, and Open Comments in Safari\n- Fixed filtered & searched feed pagination stopping after page 1 (E-Hentai escapes &amp;next= in query URLs when filters are active, which previously prevented loading page 2+)\n- Filters now automatically apply when navigating back (as well as tapping Apply Filters) and discard stale in-flight feed requests when filters change",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.2.3/JHenTaiNitro-0.2.3.ipa",
+          "size": 16216605,
+          "sha256": "72ec0d50b248f38bbd661c4dc742d965689c6ee163463d1c4be7ff7aa3223221",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.2.2",
           "buildVersion": "4",
           "date": "2026-12-01T22:06:00Z",

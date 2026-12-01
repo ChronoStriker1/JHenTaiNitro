@@ -9,6 +9,7 @@ import homeIcon from './assets/icons/home.svg'
 import { BrowseScreen } from './screens/BrowseScreen'
 import { DetailsScreen } from './screens/DetailsScreen'
 import { FiltersScreen } from './screens/FiltersScreen'
+import { GalleryCommentsScreen } from './screens/GalleryCommentsScreen'
 import { GalleryDownloadScreen } from './screens/GalleryDownloadScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { ReaderScreen } from './screens/ReaderScreen'
@@ -46,6 +47,11 @@ function BrowseStackScreen() {
         component={GalleryDownloadScreen}
         options={{ title: 'Download & H@H' }}
       />
+      <BrowseStack.Screen
+        name="GalleryComments"
+        component={GalleryCommentsScreen}
+        options={{ title: 'Comments' }}
+      />
     </BrowseStack.Navigator>
   )
 }
@@ -69,6 +75,11 @@ function ShelfStackScreen() {
         name="GalleryDownload"
         component={GalleryDownloadScreen}
         options={{ title: 'Download & H@H' }}
+      />
+      <ShelfStack.Screen
+        name="GalleryComments"
+        component={GalleryCommentsScreen}
+        options={{ title: 'Comments' }}
       />
     </ShelfStack.Navigator>
   )

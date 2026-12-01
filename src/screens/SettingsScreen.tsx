@@ -983,7 +983,7 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
         header="About"
         rows={[
           <InfoRow title="App" value="JHenTai Nitro" />,
-          <InfoRow title="Version" value="0.2.2 (Build 4)" />,
+          <InfoRow title="Version" value="0.2.3 (Build 4)" />,
           <InfoRow title="Bundle ID" value="top.jtmonster.jhentai.nitro" />,
         ]}
       />
@@ -1168,7 +1168,7 @@ export function SettingsScreen() {
             glyph="i"
             badgeBg="#8e8e93"
             title="Storage & About"
-            detail="v0.2.2"
+            detail="v0.2.3"
             selected={isSplit && selectedCategory === 'storage'}
             showChevron={!isSplit}
             onTap={() => openCategory('storage')}

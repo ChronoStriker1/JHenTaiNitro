@@ -54,6 +54,7 @@ export function BrowseScreen() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const searchInputRef = useRef<TextInputRef | null>(null)
+  const requestIdRef = useRef(0)
 
   const activeFilterCount = countActiveFilters(store.filters)
   const loggedIn = hasLoggedIn(store.settings)
@@ -62,11 +63,14 @@ export function BrowseScreen() {
 
   const loadFeed = useCallback(
     async (opts: { reset: boolean; next?: string; src?: FeedSource; query?: string; filters?: SearchFilters }) => {
+      const reqId = ++requestIdRef.current
       const targetSource = opts.src ?? source
       const targetQuery = opts.query ?? committedSearch
       const targetFilters = opts.filters ?? store.filters
       if (opts.reset) {
         setLoading(true)
+        setLoadingMore(false)
+        setNextGid(undefined)
         setError(null)
       } else {
         setLoadingMore(true)
@@ -80,6 +84,7 @@ export function BrowseScreen() {
           useEx: store.settings.useExHentai,
           cookieHeader: getCookieHeader(),
         })
+        if (reqId !== requestIdRef.current) return
         setGalleries((prev) => {
           if (opts.reset) return res.galleries
           const seen = new Set(prev.map((g) => g.gid))
@@ -87,10 +92,13 @@ export function BrowseScreen() {
         })
         setNextGid(res.nextGid)
       } catch (e) {
+        if (reqId !== requestIdRef.current) return
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        setLoading(false)
-        setLoadingMore(false)
+        if (reqId === requestIdRef.current) {
+          setLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
     [source, committedSearch, filtersSignature, store.settings.useExHentai],
@@ -373,9 +381,14 @@ export function BrowseScreen() {
                   layout={{ paddingHorizontal: 24, paddingVertical: 10 }}
                 />
               ) : (
-                <Text fontSize={12} color={theme.textMuted}>
-                  Scroll for more galleries
-                </Text>
+                <TapBox
+                  onTap={() => loadFeed({ reset: false, next: nextGid })}
+                  layout={{ paddingHorizontal: 14, paddingVertical: 8 }}
+                >
+                  <Text fontSize={12} color={theme.textMuted}>
+                    Scroll for more galleries
+                  </Text>
+                </TapBox>
               )}
             </View>
           ) : null}

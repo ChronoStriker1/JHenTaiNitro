@@ -38,6 +38,7 @@ export interface GalleryDetail extends GallerySummary {
   archiveUrl?: string
   tagsByNamespace: Record<string, string[]>
   comments: GalleryComment[]
+  hasMoreComments?: boolean
   thumbnails: GalleryPageThumb[]
   loadedThumbPages: number
 }
@@ -384,8 +385,11 @@ export function parseGalleryListHtml(html: string): GalleryFeedResult {
     })
   }
 
-  const nextMatch = html.match(/id="unext"[^>]*href="[^"]*[?&]next=([^"&]+)"/i)
-  const nextGid = nextMatch ? decodeEntities(nextMatch[1]) : undefined
+  const nextTagMatch =
+    html.match(/<a[^>]*\bid="(?:unext|dnext)"[^>]*href="([^"]+)"/i) ??
+    html.match(/<a[^>]*href="([^"]+)"[^>]*\bid="(?:unext|dnext)"/i)
+  const nextHref = nextTagMatch ? decodeEntities(nextTagMatch[1]) : undefined
+  const nextGid = nextHref?.match(/[?&]next=([^&]+)/i)?.[1]
 
   return { galleries, nextGid }
 }
@@ -517,15 +521,27 @@ export function parseGalleryDetailHtml(
     const isUploader = cb.includes('Uploader Comment')
     const textMatch = cb.match(/class="c6"[^>]*>([\s\S]*?)<\/div>/i)
     if (!textMatch) continue
+    const formattedText = decodeEntities(
+      textMatch[1]
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>/gi, '\n')
+        .replace(/<[^>]+>/g, ''),
+    )
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+
     comments.push({
       id: idMatch ? idMatch[1] : String(comments.length),
       author: authorMatch ? decodeEntities(authorMatch[1]) : 'Anonymous',
       time: timeMatch ? decodeEntities(timeMatch[1]) : '',
       score: scoreMatch ? decodeEntities(scoreMatch[1]) : isUploader ? 'Uploader' : '0',
       isUploader,
-      text: stripTags(textMatch[1]),
+      text: formattedText,
     })
   }
+
+  const hasMoreComments = /[?&]hc=1\b/i.test(html)
 
   // Page thumbnails from #gdt (supports modern <a> wrapping div/img in both large & normal layouts)
   const thumbnails = parseThumbnailsFromHtml(html)
@@ -549,6 +565,7 @@ export function parseGalleryDetailHtml(
     tags: flatTags,
     tagsByNamespace,
     comments,
+    hasMoreComments,
     thumbnails,
     loadedThumbPages: thumbPage + 1,
   }
