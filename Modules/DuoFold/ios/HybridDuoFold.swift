@@ -150,12 +150,19 @@ final class HybridDuoFold: HybridDuoFoldSpec {
       )
     }
 
+    // Suspend window-level keyboard dismissal & responder interception while WKWebView is active
+    // so iOS Password Manager / QuickType AutoFill behaves identically to Safari / native WebView.
+    keyboardHelper?.isSuspended = true
+    defer {
+      keyboardHelper?.isSuspended = false
+    }
+
     return await withCheckedContinuation { continuation in
       let vc = EHWebAuthViewController(mode: mode) { result in
         continuation.resume(returning: result)
       }
       let nav = UINavigationController(rootViewController: vc)
-      nav.modalPresentationStyle = .pageSheet
+      nav.modalPresentationStyle = .fullScreen
       presenter.present(nav, animated: true)
     }
   }
@@ -286,8 +293,10 @@ private final class DuoDivisionTrackerView: UIView {
 @MainActor
 private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDelegate {
   weak var window: UIWindow?
+  var isSuspended = false
   private var tapGesture: UITapGestureRecognizer?
   private var keyboardObserver: NSObjectProtocol?
+  private var textBeginObserver: NSObjectProtocol?
 
   init(window: UIWindow) {
     self.window = window
@@ -313,6 +322,16 @@ private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDeleg
         self?.configureActiveKeyboardWidgets()
       }
     }
+
+    textBeginObserver = NotificationCenter.default.addObserver(
+      forName: UITextField.textDidBeginEditingNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.configureActiveKeyboardWidgets()
+      }
+    }
   }
 
   func detach() {
@@ -324,9 +343,14 @@ private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDeleg
       NotificationCenter.default.removeObserver(observer)
     }
     keyboardObserver = nil
+    if let observer = textBeginObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    textBeginObserver = nil
   }
 
   @objc private func handleBackgroundTap() {
+    guard !isSuspended else { return }
     window?.endEditing(true)
   }
 
@@ -335,16 +359,20 @@ private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDeleg
   }
 
   private func configureActiveKeyboardWidgets() {
-    guard let window else { return }
+    guard !isSuspended, let window else { return }
     configureHierarchy(in: window)
   }
 
   private func configureHierarchy(in root: UIView) {
-    // Skip WKWebView internals so web forms keep their native Safari keyboard controls
+    // Skip WKWebView internals so web forms keep their native Safari keyboard & AutoFill controls
     if root is WKWebView { return }
 
     if let scrollView = root as? UIScrollView, scrollView.keyboardDismissMode == .none {
       scrollView.keyboardDismissMode = .interactive
+    }
+
+    if let textField = root as? UITextField {
+      configureNativeTextFieldTraits(textField)
     }
 
     if root.isFirstResponder {
@@ -359,6 +387,46 @@ private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDeleg
 
     for child in root.subviews {
       configureHierarchy(in: child)
+    }
+  }
+
+  private func configureNativeTextFieldTraits(_ textField: UITextField) {
+    let placeholder = (textField.placeholder ?? "").lowercased()
+    var changed = false
+    if placeholder.contains("username") {
+      if textField.textContentType != .username {
+        textField.textContentType = .username
+        changed = true
+      }
+      if textField.autocapitalizationType != .none {
+        textField.autocapitalizationType = .none
+        textField.autocorrectionType = .no
+        changed = true
+      }
+    } else if placeholder == "password" {
+      if textField.textContentType != .password {
+        textField.textContentType = .password
+        changed = true
+      }
+      if !textField.isSecureTextEntry {
+        textField.isSecureTextEntry = true
+        changed = true
+      }
+      if textField.autocapitalizationType != .none {
+        textField.autocapitalizationType = .none
+        textField.autocorrectionType = .no
+        changed = true
+      }
+    } else if placeholder.contains("required") || placeholder.contains("optional") {
+      // Cookie inputs: disable autocapitalization/autocorrection for hex hashes
+      if textField.autocapitalizationType != .none {
+        textField.autocapitalizationType = .none
+        textField.autocorrectionType = .no
+        changed = true
+      }
+    }
+    if changed && textField.isFirstResponder {
+      textField.reloadInputViews()
     }
   }
 
@@ -395,7 +463,7 @@ private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDeleg
   }
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    guard let window else { return false }
+    guard !isSuspended, let window else { return false }
     if !hasFocusedTextInput(in: window) {
       return false
     }
@@ -774,12 +842,63 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
     fatalError("init(coder:) has not been implemented")
   }
 
+  private static let autofillEnhanceScript = """
+    (function() {
+      function enhanceLoginForm() {
+        var forms = document.querySelectorAll('form');
+        for (var i = 0; i < forms.length; i++) {
+          if (forms[i].getAttribute('autocomplete') === 'off') {
+            forms[i].setAttribute('autocomplete', 'on');
+          }
+        }
+        var userInputs = document.querySelectorAll(
+          'input[name="UserName"], input[name="username"], input[name="user"], input[id*="user" i]'
+        );
+        for (var j = 0; j < userInputs.length; j++) {
+          var u = userInputs[j];
+          if (u.type === 'hidden') continue;
+          u.setAttribute('autocomplete', 'username');
+          u.setAttribute('autocapitalize', 'none');
+          u.setAttribute('autocorrect', 'off');
+          u.setAttribute('spellcheck', 'false');
+        }
+        var passInputs = document.querySelectorAll(
+          'input[name="PassWord"], input[name="password"], input[type="password"]'
+        );
+        for (var k = 0; k < passInputs.length; k++) {
+          var p = passInputs[k];
+          p.setAttribute('autocomplete', 'current-password');
+        }
+      }
+      enhanceLoginForm();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', enhanceLoginForm);
+      }
+      if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+        new MutationObserver(enhanceLoginForm).observe(document.documentElement, {
+          childList: true,
+          subtree: true
+        });
+      }
+    })();
+    """
+
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
 
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
+    config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+    // Tag E-Hentai's legacy IPB login inputs with standard HTML autocomplete="username" / "current-password"
+    // so iOS Password Manager (Apple Passwords, 1Password, Bitwarden, etc.) recognizes them immediately.
+    let autofillScript = WKUserScript(
+      source: Self.autofillEnhanceScript,
+      injectionTime: .atDocumentEnd,
+      forMainFrameOnly: false
+    )
+    config.userContentController.addUserScript(autofillScript)
 
     if case let .verifyCookies(memberId, passHash, igneous) = mode {
       var js = """
@@ -795,6 +914,7 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
 
     webView = WKWebView(frame: .zero, configuration: config)
     webView.navigationDelegate = self
+    webView.scrollView.keyboardDismissMode = .interactive
     webView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(webView)
     NSLayoutConstraint.activate([
@@ -931,6 +1051,7 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    webView.evaluateJavaScript(Self.autofillEnhanceScript, completionHandler: nil)
     switch mode {
     case .webLogin:
       checkWebLoginCookies(showAlertIfMissing: false)
