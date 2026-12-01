@@ -1,0 +1,38 @@
+{
+  "name": "JHenTai Nitro",
+  "identifier": "com.chronostriker1.jhentainitro.source",
+  "subtitle": "Native UIKit + Liquid Glass E-Hentai / ExHentai reader built for iPhone Duo.",
+  "description": "JHenTai Nitro is a native UIKit and iOS 27 Liquid Glass NitroUI fork of JHenTai tailored for iPhone Duo foldables and iOS. Includes fold-aware 2+2 cover wall browsing, side-by-side Book Dossier with cropped contact sheets, automatic two-page book spreads around the hinge, Tabletop L-Fold deck, full E-Hentai / ExHentai login (WebView with Password Manager AutoFill, Password, Cookie Paste & Parse, and Refresh Igneous), and Light/Dark/Tinted Minerva app icons.",
+  "iconURL": "https://raw.githubusercontent.com/ChronoStriker1/JHenTaiNitro/main/altstore/icon.png",
+  "website": "https://github.com/ChronoStriker1/JHenTaiNitro",
+  "tintColor": "#D946EF",
+  "apps": [
+    {
+      "name": "JHenTai Nitro",
+      "bundleIdentifier": "top.jtmonster.jhentai.nitro",
+      "developerName": "ChronoStriker1",
+      "subtitle": "Native UIKit + Liquid Glass manga reader for iPhone Duo.",
+      "localizedDescription": "JHenTai Nitro is a native UIKit + Liquid Glass NitroUI fork of JHenTai built for iPhone Duo and iOS.\n\n- Native UIKit trailing vertical Liquid Glass tab bar & navigation chrome\n- Fold-aware 2+2 Cover Wall, two-pane Book Dossier with cropped page contact sheets, and automatic two-page Book Spreads around the fold\n- Automatic single-page mode on the outer display / portrait and Tabletop L-Fold deck on horizontal fold\n- Full E-Hentai / ExHentai auth: full-screen WKWebView Web Login (with iOS Password Manager AutoFill), Password Login, Cookie Paste & Parse with 3 verification modes, and Refresh Igneous\n- Installs side-by-side alongside Flutter JHenTai (distinct bundle ID)\n- Light, Dark, and Tinted Minerva + Sad Panda app icons",
+      "iconURL": "https://raw.githubusercontent.com/ChronoStriker1/JHenTaiNitro/main/altstore/icon.png",
+      "tintColor": "#D946EF",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "0.2.0",
+          "buildVersion": "2",
+          "date": "2026-12-01T20:42:00Z",
+          "localizedDescription": "Initial AltStore release of JHenTai Nitro for iPhone Duo & iOS.\n\n- Native UIKit + iOS 27 Liquid Glass rendering via NitroUI\n- Fold-aware Browse Cover Wall, Book Dossier with sprite-cropped page thumbnails, and Two-Page Book Reader with ±1 Shift & Split Companion\n- Full original JHenTai ExHentai login & cookie retrieval methods (full-screen WKWebView Web Login with iOS Password Manager AutoFill, Password Login, Cookie Paste & Parse, Refresh Igneous)\n- Global tap-outside / interactive-scroll / Done-toolbar keyboard dismissal\n- Light, Dark, and Tinted Minerva + Sad Panda iOS app icons",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.2.0/JHenTaiNitro-0.2.0.ipa",
+          "size": 16143971,
+          "sha256": "df211e4be59f96ca544033e745fecb5b0be9819cd67d95a63ae387919802967d",
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
