@@ -201,7 +201,7 @@ export function RemoteImage({
       recyclingKey={url}
       resizeMode={resizeMode}
       decodeSize={decodeSize}
-      layout={layout}
+      layout={{ overflow: 'hidden', ...layout }}
       style={{ background: theme.surfaceAlt, ...style }}
     />
   )
@@ -236,11 +236,15 @@ export function GalleryCoverCard({
   gallery,
   width,
   progressPage,
+  watchedColor,
+  isOffline,
   onPress,
 }: {
   gallery: GallerySummary
   width: number
   progressPage?: number
+  watchedColor?: string
+  isOffline?: boolean
   onPress: () => void
 }) {
   const theme = useTheme()
@@ -276,6 +280,36 @@ export function GalleryCoverCard({
             {gallery.category}
           </Text>
         </View>
+        {/* Watched tag / Offline badges top-right */}
+        {watchedColor || isOffline ? (
+          <View
+            layout={{
+              position: 'absolute',
+              top: 6,
+              right: 6,
+              flexDirection: 'row',
+              gap: 4,
+              alignItems: 'center',
+            }}
+          >
+            {isOffline ? (
+              <View
+                layout={{ paddingHorizontal: 5, paddingVertical: 2 }}
+                style={{ cornerRadius: 5, background: 'rgba(10, 132, 255, 0.9)' }}
+              >
+                <Text fontSize={9.5} fontWeight="bold" color="#ffffff">
+                  DL
+                </Text>
+              </View>
+            ) : null}
+            {watchedColor ? (
+              <View
+                layout={{ width: 10, height: 10, borderWidth: 1.5 }}
+                style={{ cornerRadius: 5, background: watchedColor, borderColor: '#ffffff' }}
+              />
+            ) : null}
+          </View>
+        ) : null}
         {/* Page count & rating bottom-right */}
         <View
           layout={{

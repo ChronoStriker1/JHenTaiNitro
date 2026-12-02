@@ -31,11 +31,47 @@ export interface GalleryComment {
   text: string
 }
 
+export interface GalleryVersionLink {
+  title: string
+  url: string
+  gid: number
+  token: string
+  posted: string
+}
+
+export interface GalleryTorrent {
+  hash: string
+  name: string
+  size: string
+  seeds: number
+  peers: number
+  downloads: number
+  uploader: string
+  posted: string
+  torrentUrl: string
+  magnetUrl: string
+}
+
+export interface MyTagEntry {
+  tag: string
+  watched: boolean
+  hidden: boolean
+  weight: number
+  color?: string
+}
+
 export interface GalleryDetail extends GallerySummary {
   japaneseTitle?: string
   fileSize: string
   favoritedCount: string
   archiveUrl?: string
+  apiUid?: number
+  apiKey?: string
+  torrentCount?: number
+  parentUrl?: string
+  newerVersions?: GalleryVersionLink[]
+  favoriteCategory?: number
+  favoriteName?: string
   tagsByNamespace: Record<string, string[]>
   comments: GalleryComment[]
   hasMoreComments?: boolean
@@ -84,7 +120,17 @@ export function getCategoryColor(category: string): string {
   return CATEGORY_COLORS[category] ?? '#737985'
 }
 
-export type FeedSource = 'popular' | 'latest' | 'watched' | 'favorites' | 'manga' | 'doujinshi' | 'artistcg'
+export type FeedSource =
+  | 'popular'
+  | 'latest'
+  | 'ranklist'
+  | 'watched'
+  | 'favorites'
+  | 'manga'
+  | 'doujinshi'
+  | 'artistcg'
+
+export type RanklistType = 'all' | 'year' | 'month' | 'yesterday'
 
 export interface SearchFilters {
   includeDoujinshi: boolean
@@ -204,7 +250,17 @@ function parseRatingFromStyle(style: string): number {
   return Math.max(0, Math.min(5, Math.round(score * 10) / 10))
 }
 
+let customOriginOverride = ''
+
+export function setCustomOrigin(origin: string) {
+  const cleaned = origin.trim().replace(/\/+$/, '')
+  customOriginOverride = cleaned
+}
+
 function baseOrigin(useEx: boolean): string {
+  if (customOriginOverride && /^https?:\/\//i.test(customOriginOverride)) {
+    return customOriginOverride
+  }
   return useEx ? 'https://exhentai.org' : 'https://e-hentai.org'
 }
 
@@ -229,11 +285,21 @@ async function fetchHtml(url: string, cookieHeader?: string): Promise<string> {
   return text
 }
 
+const RANKLIST_TL: Record<RanklistType, number> = {
+  all: 11,
+  year: 12,
+  month: 13,
+  yesterday: 15,
+}
+
 export async function fetchFeed(params: {
   source: FeedSource
   search?: string
   filters?: SearchFilters
   nextGid?: string
+  ranklistType?: RanklistType
+  favcat?: number
+  jumpDate?: string
   useEx?: boolean
   cookieHeader?: string
 }): Promise<GalleryFeedResult> {
@@ -250,6 +316,20 @@ export async function fetchFeed(params: {
     fullSearchParts.push(f.languages.map((l) => `~language:"${l}"`).join(' '))
   }
   const fullSearch = fullSearchParts.join(' ').trim()
+
+  // Ranklist uses e-hentai.org/toplist.php?tl=...&p=...
+  if (params.source === 'ranklist' && fullSearch.length === 0 && !hasFilters) {
+    const tl = RANKLIST_TL[params.ranklistType ?? 'yesterday']
+    const pageNum = params.nextGid ? Math.max(0, parseInt(params.nextGid, 10) || 0) : 0
+    const url = `https://e-hentai.org/toplist.php?tl=${tl}${pageNum > 0 ? `&p=${pageNum}` : ''}`
+    const html = await fetchHtml(url, params.cookieHeader)
+    const parsed = parseGalleryListHtml(html)
+    const hasNextPage = html.includes(`toplist.php?tl=${tl}&amp;p=${pageNum + 1}`) || pageNum < 199
+    return {
+      galleries: parsed.galleries,
+      nextGid: parsed.galleries.length > 0 && hasNextPage ? String(pageNum + 1) : undefined,
+    }
+  }
 
   let basePath: string
   if (params.source === 'favorites') {
@@ -272,6 +352,9 @@ export async function fetchFeed(params: {
   }
 
   const queryParams: string[] = []
+  if (params.source === 'favorites' && typeof params.favcat === 'number' && params.favcat >= 0 && params.favcat <= 9) {
+    queryParams.push(`favcat=${params.favcat}`)
+  }
   if (fullSearch.length > 0) {
     queryParams.push(`f_search=${encodeURIComponent(fullSearch)}`)
   }
@@ -297,6 +380,10 @@ export async function fetchFeed(params: {
     if (f.disableTagFilter) queryParams.push('f_sft=on')
   }
 
+  if (params.jumpDate && !params.nextGid && params.source !== 'popular') {
+    queryParams.push(`jump=${encodeURIComponent(params.jumpDate)}`)
+  }
+
   if (params.nextGid && (params.source !== 'popular' || hasFilters || fullSearch.length > 0)) {
     queryParams.push(`next=${encodeURIComponent(params.nextGid)}`)
   }
@@ -310,10 +397,10 @@ export function parseGalleryListHtml(html: string): GalleryFeedResult {
   const galleries: GallerySummary[] = []
   const seen = new Set<number>()
 
-  // Support ALL 4 E-Hentai / ExHentai display layouts:
+  // Support ALL 4 E-Hentai / ExHentai display layouts + Ranklist (toplist.php):
   // Thumbnail (gl1t), Compact (gl1c), Extended (gl1e), and Minimal / Minimal+ (gl1m)
   const blocks = html.split(
-    /(?=<div[^>]*class="[^"]*\bgl1t\b|<tr[^>]*>\s*<td[^>]*class="[^"]*\bgl1[cem]\b)/gi,
+    /(?=<div[^>]*class="[^"]*\bgl1t\b|<td[^>]*class="[^"]*\bgl1[cem]\b)/gi,
   )
 
   for (const block of blocks) {
@@ -489,6 +576,49 @@ export function parseGalleryDetailHtml(
   const archiveMatch = html.match(/(https:\/\/e[x-]hentai\.org\/archiver\.php\?[^'"\s)]+)/i)
   const archiveUrl = archiveMatch ? decodeEntities(archiveMatch[1]) : undefined
 
+  const apiUidMatch = html.match(/var\s+apiuid\s*=\s*(\d+)/i)
+  const apiKeyMatch = html.match(/var\s+apikey\s*=\s*["']([^"']+)["']/i)
+  const apiUid = apiUidMatch ? parseInt(apiUidMatch[1], 10) : undefined
+  const apiKey = apiKeyMatch ? apiKeyMatch[1] : undefined
+
+  const torrentCountMatch = html.match(/Torrent Download\s*\((\d+)\)/i)
+  const torrentCount = torrentCountMatch ? parseInt(torrentCountMatch[1], 10) : 0
+
+  const parentMatch = html.match(/Parent:<\/td><td class="gdt2"><a[^>]+href="([^"]+)"/i)
+  const parentUrl = parentMatch ? decodeEntities(parentMatch[1]) : undefined
+
+  const newerVersions: GalleryVersionLink[] = []
+  const gndMatch = html.match(/id="gnd"[^>]*>([\s\S]*?)<\/div>/i)
+  if (gndMatch) {
+    const nvRegex = /<a[^>]+href="(https?:\/\/e[x-]hentai\.org\/g\/(\d+)\/([0-9a-f]+)\/?)"[^>]*>([\s\S]*?)<\/a>(?:,\s*added\s*([^<]+))?/gi
+    let nm: RegExpExecArray | null
+    while ((nm = nvRegex.exec(gndMatch[1])) !== null) {
+      newerVersions.push({
+        url: decodeEntities(nm[1]),
+        gid: parseInt(nm[2], 10),
+        token: nm[3],
+        title: stripTags(nm[4]).trim(),
+        posted: nm[5] ? stripTags(nm[5]).trim() : '',
+      })
+    }
+  }
+
+  let favoriteCategory: number | undefined
+  let favoriteName: string | undefined
+  const favLinkMatch = html.match(/id="favoritelink"[^>]*>([\s\S]*?)<\/a>/i)
+  const favStyleMatch = html.match(/id="fav"[^>]*>[\s\S]*?background-position\s*:\s*0px\s+(-?\d+)px/i)
+  if (favStyleMatch) {
+    const py = Math.abs(parseInt(favStyleMatch[1], 10))
+    const idx = Math.floor((py - 2) / 19)
+    if (idx >= 0 && idx <= 9) favoriteCategory = idx
+  }
+  if (favLinkMatch) {
+    const label = stripTags(favLinkMatch[1]).trim()
+    if (label && !/Add to Favorites/i.test(label)) {
+      favoriteName = label
+    }
+  }
+
   // Tags by namespace
   const tagsByNamespace: Record<string, string[]> = {}
   const flatTags: string[] = []
@@ -562,6 +692,13 @@ export function parseGalleryDetailHtml(
     fileSize,
     favoritedCount,
     archiveUrl,
+    apiUid,
+    apiKey,
+    torrentCount,
+    parentUrl,
+    newerVersions,
+    favoriteCategory,
+    favoriteName,
     tags: flatTags,
     tagsByNamespace,
     comments,
@@ -615,18 +752,34 @@ export function parseThumbnailsFromHtml(html: string): GalleryPageThumb[] {
 
 const resolvedImageUrlCache = new Map<string, string>()
 
-export async function resolveFullImageUrl(pageUrl: string, cookieHeader?: string): Promise<string> {
-  const cached = resolvedImageUrlCache.get(pageUrl)
-  if (cached) return cached
+export async function resolveFullImageUrl(
+  pageUrl: string,
+  cookieHeader?: string,
+  opts?: { loadOriginal?: boolean; forceReload?: boolean },
+): Promise<string> {
+  const cacheKey = opts?.loadOriginal ? `orig:${pageUrl}` : pageUrl
+  if (!opts?.forceReload) {
+    const cached = resolvedImageUrlCache.get(cacheKey)
+    if (cached) return cached
+  }
 
   const html = await fetchHtml(pageUrl, cookieHeader)
-  const match = html.match(/<img[^>]+id="img"[^>]+src="([^"]+)"/i) ??
+  if (opts?.loadOriginal) {
+    const origMatch = html.match(/<a[^>]+href="(https?:\/\/[^"]+fullimg[^"]+)"/i)
+    if (origMatch) {
+      const origUrl = decodeEntities(origMatch[1])
+      resolvedImageUrlCache.set(cacheKey, origUrl)
+      return origUrl
+    }
+  }
+  const match =
+    html.match(/<img[^>]+id="img"[^>]+src="([^"]+)"/i) ??
     html.match(/<img[^>]+src="([^"]+)"[^>]+id="img"/i)
   if (!match) {
     throw new Error('Could not find image URL on page')
   }
   const imageUrl = decodeEntities(match[1])
-  resolvedImageUrlCache.set(pageUrl, imageUrl)
+  resolvedImageUrlCache.set(cacheKey, imageUrl)
   return imageUrl
 }
 
@@ -774,4 +927,439 @@ export async function requestUnlockArchive(
     return { downloadUrl, message }
   }
   return { message }
+}
+
+async function postJsonApi(
+  useEx: boolean,
+  payload: Record<string, unknown>,
+  cookieHeader?: string,
+): Promise<any> {
+  const origin = baseOrigin(useEx)
+  const headers: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  }
+  const baseCookies = 'nw=1; sl=dm_2'
+  headers['Cookie'] = cookieHeader ? `${baseCookies}; ${cookieHeader}` : baseCookies
+
+  const res = await fetch(`${origin}/api.php`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    throw new Error(`API request failed (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchFavoriteCategories(
+  useEx: boolean,
+  cookieHeader?: string,
+): Promise<string[]> {
+  const origin = baseOrigin(useEx)
+  const html = await fetchHtml(`${origin}/favorites.php`, cookieHeader)
+  const names: string[] = Array.from({ length: 10 }, (_, i) => `Favorites ${i}`)
+  const fpRegex = /class="fp"[^>]*onclick="[^"]*favcat=(\d)[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi
+  let m: RegExpExecArray | null
+  while ((m = fpRegex.exec(html)) !== null) {
+    const idx = parseInt(m[1], 10)
+    const divs = Array.from(m[2].matchAll(/<div[^>]*>([\s\S]*?)<\/div>/gi)).map((d) => stripTags(d[1]).trim())
+    const label = divs[divs.length - 1]
+    if (idx >= 0 && idx <= 9 && label) {
+      names[idx] = label
+    }
+  }
+  // Fallback pattern from favorite popup or sidebar
+  const optRegex = /<div class="fp"[^>]*>[\s\S]*?<div[^>]*>\d+<\/div>[\s\S]*?<div[^>]*>([^<]+)<\/div>/gi
+  let i = 0
+  while ((m = optRegex.exec(html)) !== null && i < 10) {
+    const label = decodeEntities(m[1]).trim()
+    if (label && names[i] === `Favorites ${i}`) {
+      names[i] = label
+    }
+    i++
+  }
+  return names
+}
+
+export async function saveEHFavorite(params: {
+  gid: number
+  token: string
+  favcat: number | 'remove'
+  note?: string
+  useEx: boolean
+  cookieHeader?: string
+}): Promise<void> {
+  const origin = baseOrigin(params.useEx)
+  const url = `${origin}/gallerypopups.php?gid=${params.gid}&t=${params.token}&act=addfav`
+  const form: Record<string, string> = {
+    favcat: params.favcat === 'remove' ? 'favdel' : String(params.favcat),
+    favnote: params.note ?? '',
+    apply: 'Apply Changes',
+    update: '1',
+  }
+  await postFormHtml(url, form, params.cookieHeader)
+}
+
+export async function rateGallery(params: {
+  gid: number
+  token: string
+  apiUid: number
+  apiKey: string
+  stars: number
+  useEx: boolean
+  cookieHeader?: string
+}): Promise<{ average?: number }> {
+  const data = await postJsonApi(
+    params.useEx,
+    {
+      method: 'rategallery',
+      apiuid: params.apiUid,
+      apikey: params.apiKey,
+      gid: params.gid,
+      token: params.token,
+      rating: Math.max(1, Math.min(10, Math.round(params.stars * 2))),
+    },
+    params.cookieHeader,
+  )
+  if (data?.error) throw new Error(String(data.error))
+  return { average: typeof data?.rating_avg === 'number' ? data.rating_avg : undefined }
+}
+
+export async function postGalleryComment(params: {
+  galleryUrl: string
+  text: string
+  cookieHeader?: string
+}): Promise<string> {
+  const trimmed = params.text.trim()
+  if (trimmed.length < 10) {
+    throw new Error('E-Hentai requires comments to be at least 10 characters long.')
+  }
+  const html = await postFormHtml(
+    params.galleryUrl,
+    {
+      commenttext_new: trimmed,
+      postcomment: 'Post Comment',
+    },
+    params.cookieHeader,
+  )
+  const errMatch = html.match(/<p class="br"[^>]*>([\s\S]*?)<\/p>/i)
+  if (errMatch) {
+    throw new Error(stripTags(errMatch[1]))
+  }
+  return 'Comment posted.'
+}
+
+export async function voteGalleryComment(params: {
+  gid: number
+  token: string
+  apiUid: number
+  apiKey: string
+  commentId: string
+  vote: 1 | -1
+  useEx: boolean
+  cookieHeader?: string
+}): Promise<{ score?: number }> {
+  const data = await postJsonApi(
+    params.useEx,
+    {
+      method: 'votecomment',
+      apiuid: params.apiUid,
+      apikey: params.apiKey,
+      gid: params.gid,
+      token: params.token,
+      comment_id: parseInt(params.commentId, 10),
+      comment_vote: params.vote,
+    },
+    params.cookieHeader,
+  )
+  if (data?.error) throw new Error(String(data.error))
+  return { score: typeof data?.comment_score === 'number' ? data.comment_score : undefined }
+}
+
+export async function voteGalleryTag(params: {
+  gid: number
+  token: string
+  apiUid: number
+  apiKey: string
+  tags: string
+  vote: 1 | -1
+  useEx: boolean
+  cookieHeader?: string
+}): Promise<void> {
+  const data = await postJsonApi(
+    params.useEx,
+    {
+      method: 'taggallery',
+      apiuid: params.apiUid,
+      apikey: params.apiKey,
+      gid: params.gid,
+      token: params.token,
+      tags: params.tags,
+      vote: params.vote,
+    },
+    params.cookieHeader,
+  )
+  if (data?.error) throw new Error(String(data.error))
+}
+
+export async function fetchGalleryTorrents(params: {
+  gid: number
+  token: string
+  useEx: boolean
+  cookieHeader?: string
+}): Promise<GalleryTorrent[]> {
+  const origin = baseOrigin(params.useEx)
+  const html = await fetchHtml(
+    `${origin}/gallerytorrents.php?gid=${params.gid}&t=${params.token}`,
+    params.cookieHeader,
+  )
+  const torrents: GalleryTorrent[] = []
+  const formRegex = /<form[^>]*>([\s\S]*?)<\/form>/gi
+  let fm: RegExpExecArray | null
+  while ((fm = formRegex.exec(html)) !== null) {
+    const blk = fm[1]
+    const linkMatch = blk.match(/href="(https?:\/\/[^"]+\/([0-9a-f]{40})\.torrent[^"]*)"[^>]*>([\s\S]*?)<\/a>/i)
+    if (!linkMatch) continue
+    const torrentUrl = decodeEntities(linkMatch[1])
+    const hash = linkMatch[2].toLowerCase()
+    const name = stripTags(linkMatch[3]).trim()
+    const posted = blk.match(/Posted:<\/span>\s*([^<]+)/i)?.[1]?.trim() ?? ''
+    const size = blk.match(/Size:<\/span>\s*([^<]+)/i)?.[1]?.trim() ?? ''
+    const seeds = parseInt(blk.match(/Seeds:<\/span>\s*(\d+)/i)?.[1] ?? '0', 10)
+    const peers = parseInt(blk.match(/Peers:<\/span>\s*(\d+)/i)?.[1] ?? '0', 10)
+    const downloads = parseInt(blk.match(/Downloads:<\/span>\s*(\d+)/i)?.[1] ?? '0', 10)
+    const uploader = blk.match(/Uploader:<\/span>\s*([^<]+)/i)?.[1]?.trim() ?? ''
+    const magnetUrl = `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}`
+    torrents.push({
+      hash,
+      name,
+      size,
+      seeds,
+      peers,
+      downloads,
+      uploader,
+      posted,
+      torrentUrl,
+      magnetUrl,
+    })
+  }
+  return torrents
+}
+
+export async function fetchMyTags(
+  useEx: boolean,
+  cookieHeader?: string,
+): Promise<MyTagEntry[]> {
+  const origin = baseOrigin(useEx)
+  const html = await fetchHtml(`${origin}/mytags`, cookieHeader)
+  const entries: MyTagEntry[] = []
+  const blockRegex = /<div[^>]*id="usertag_\d+"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi
+  let bm: RegExpExecArray | null
+  while ((bm = blockRegex.exec(html)) !== null) {
+    const blk = bm[1]
+    const tagMatch = blk.match(/title="([^"]+)"/i)
+    if (!tagMatch) continue
+    const tag = decodeEntities(tagMatch[1])
+    const watched = /id="tagwatch_\d+"[^>]*checked/i.test(blk)
+    const hidden = /id="taghide_\d+"[^>]*checked/i.test(blk)
+    const weightMatch = blk.match(/id="tagweight_\d+"[^>]*value="(-?\d+)"/i)
+    const colorMatch = blk.match(/id="tagcolor_\d+"[^>]*value="(#[0-9a-fA-F]{6})"/i)
+    entries.push({
+      tag,
+      watched,
+      hidden,
+      weight: weightMatch ? parseInt(weightMatch[1], 10) : 10,
+      color: colorMatch ? colorMatch[1] : undefined,
+    })
+  }
+  // Fallback simple match if layout differs
+  if (entries.length === 0) {
+    const altRegex = /class="gt"[^>]*title="([^"]+)"/gi
+    const seen = new Set<string>()
+    let am: RegExpExecArray | null
+    while ((am = altRegex.exec(html)) !== null) {
+      const tag = decodeEntities(am[1])
+      if (seen.has(tag)) continue
+      seen.add(tag)
+      entries.push({ tag, watched: true, hidden: false, weight: 10 })
+    }
+  }
+  return entries
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, '')
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const lookup = new Uint8Array(256)
+  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i
+  let padding = 0
+  if (clean.endsWith('==')) padding = 2
+  else if (clean.endsWith('=')) padding = 1
+  const outLen = Math.floor((clean.length * 3) / 4) - padding
+  const bytes = new Uint8Array(outLen)
+  let p = 0
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = lookup[clean.charCodeAt(i)]
+    const b = lookup[clean.charCodeAt(i + 1)]
+    const c = lookup[clean.charCodeAt(i + 2)]
+    const d = lookup[clean.charCodeAt(i + 3)]
+    const triple = (a << 18) | (b << 12) | (c << 6) | d
+    if (p < outLen) bytes[p++] = (triple >> 16) & 0xff
+    if (p < outLen) bytes[p++] = (triple >> 8) & 0xff
+    if (p < outLen) bytes[p++] = triple & 0xff
+  }
+  return bytes
+}
+
+export async function searchByImageBase64(params: {
+  base64Jpeg: string
+  similar?: boolean
+  coversOnly?: boolean
+  expunged?: boolean
+  useEx: boolean
+  cookieHeader?: string
+}): Promise<GalleryFeedResult> {
+  const boundary = `----JHenTaiNitro${Date.now()}`
+  const imgBytes = base64ToUint8Array(params.base64Jpeg)
+  const enc = (s: string) => {
+    const out = new Uint8Array(s.length)
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff
+    return out
+  }
+
+  const parts: Uint8Array[] = []
+  parts.push(
+    enc(
+      `--${boundary}\r\nContent-Disposition: form-data; name="sfile"; filename="query.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`,
+    ),
+  )
+  parts.push(imgBytes)
+  parts.push(enc('\r\n'))
+
+  const fields: Record<string, string> = { f_sfile: 'File Search' }
+  if (params.similar !== false) fields.fs_similar = 'on'
+  if (params.coversOnly) fields.fs_covers = 'on'
+  if (params.expunged) fields.fs_exp = 'on'
+
+  for (const [k, v] of Object.entries(fields)) {
+    parts.push(
+      enc(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`),
+    )
+  }
+  parts.push(enc(`--${boundary}--\r\n`))
+
+  const totalLen = parts.reduce((acc, p) => acc + p.length, 0)
+  const body = new Uint8Array(totalLen)
+  let offset = 0
+  for (const p of parts) {
+    body.set(p, offset)
+    offset += p.length
+  }
+
+  const endpoint = params.useEx
+    ? 'https://exhentai.org/upld/image_lookup.php'
+    : 'https://upld.e-hentai.org/image_lookup.php'
+  const headers: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    'Content-Type': `multipart/form-data; boundary=${boundary}`,
+  }
+  const baseCookies = 'nw=1; sl=dm_2'
+  headers['Cookie'] = params.cookieHeader ? `${baseCookies}; ${params.cookieHeader}` : baseCookies
+
+  const res = await fetch(endpoint, { method: 'POST', headers, body })
+  if (!res.ok) {
+    throw new Error(`Image search failed (${res.status})`)
+  }
+  const html = await res.text()
+  return parseGalleryListHtml(html)
+}
+
+const POPULAR_TAG_SUGGESTIONS: string[] = [
+  'language:english',
+  'language:japanese',
+  'language:translated',
+  'language:chinese',
+  'language:korean',
+  'parody:original',
+  'parody:touhou project',
+  'parody:blue archive',
+  'parody:fate grand order',
+  'parody:genshin impact',
+  'parody:azur lane',
+  'parody:kantai collection',
+  'parody:honkai star rail',
+  'parody:pokemon',
+  'parody:naruto',
+  'parody:one piece',
+  'female:sole female',
+  'female:big breasts',
+  'female:stockings',
+  'female:nakadashi',
+  'female:ahegao',
+  'female:blowjob',
+  'female:paizuri',
+  'female:schoolgirl uniform',
+  'female:ponytail',
+  'female:twintails',
+  'female:swimsuit',
+  'female:lingerie',
+  'female:elf',
+  'female:catgirl',
+  'female:bunny girl',
+  'female:maid',
+  'female:milf',
+  'female:yuri',
+  'female:ffm threesome',
+  'female:group',
+  'female:harem',
+  'female:netorare',
+  'female:mind break',
+  'female:lactation',
+  'female:pregnant',
+  'female:kemonomimi',
+  'female:monster girl',
+  'female:glasses',
+  'female:dark skin',
+  'female:tanlines',
+  'male:sole male',
+  'male:shotacon',
+  'male:dilf',
+  'male:bbm',
+  'male:yaoi',
+  'male:tomgirl',
+  'other:full color',
+  'other:uncensored',
+  'other:mosaic censorship',
+  'other:multi-work series',
+  'other:tankoubon',
+  'other:webtoon',
+  'other:story arc',
+  'other:compilation',
+  'other:ai generated',
+  'other:3d',
+  'artist:',
+  'group:',
+  'character:',
+  'parody:',
+  'female:',
+  'male:',
+  'mixed:',
+  'other:',
+  'uploader:',
+]
+
+export function suggestTags(input: string, extraTags: string[] = []): string[] {
+  const trimmed = input.trimEnd()
+  const parts = trimmed.split(/\s+/)
+  const last = (parts[parts.length - 1] ?? '').toLowerCase().replace(/^[-~"]/, '')
+  if (last.length < 2) return []
+
+  const pool = Array.from(new Set([...extraTags, ...POPULAR_TAG_SUGGESTIONS]))
+  const matches = pool.filter((t) => t.toLowerCase().includes(last))
+  return matches.slice(0, 8)
 }

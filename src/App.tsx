@@ -1,11 +1,14 @@
+import { useCallback, useEffect, useState } from 'react'
 import { Platform } from 'nitro-ui-core'
 import {
   createBottomTabNavigator,
   createStackNavigator,
   NavigationContainer,
 } from 'nitro-ui-navigation'
+import { Text, View } from 'nitro-ui-renderer'
 import exploreIcon from './assets/icons/explore.svg'
 import homeIcon from './assets/icons/home.svg'
+import { GlassButton, useTheme } from './components/ui'
 import { BrowseScreen } from './screens/BrowseScreen'
 import { DetailsScreen } from './screens/DetailsScreen'
 import { FiltersScreen } from './screens/FiltersScreen'
@@ -15,6 +18,8 @@ import { LoginScreen } from './screens/LoginScreen'
 import { ReaderScreen } from './screens/ReaderScreen'
 import { SettingsScreen, SettingsSectionScreen } from './screens/SettingsScreen'
 import { ShelfScreen } from './screens/ShelfScreen'
+import { authenticateUser } from './services/duo'
+import { getStoreState } from './services/store'
 
 const RootStack = createStackNavigator()
 const Tab = createBottomTabNavigator()
@@ -147,6 +152,62 @@ function MainTabs() {
 }
 
 export function App() {
+  const theme = useTheme()
+  const [locked, setLocked] = useState<boolean>(() => getStoreState().settings.appLockEnabled)
+  const [authMessage, setAuthMessage] = useState<string | null>(null)
+
+  const unlock = useCallback(async () => {
+    setAuthMessage(null)
+    const ok = await authenticateUser('Unlock JHenTai Nitro')
+    if (ok) {
+      setLocked(false)
+    } else {
+      setAuthMessage('Authentication required to continue.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (locked) {
+      void unlock()
+    }
+  }, [locked, unlock])
+
+  if (locked) {
+    return (
+      <View
+        layout={{
+          flex: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 28,
+          gap: 14,
+        }}
+        style={{ background: theme.bg }}
+      >
+        <View
+          layout={{ width: 64, height: 64, alignItems: 'center', justifyContent: 'center' }}
+          style={{ cornerRadius: 18, background: theme.accent }}
+        >
+          <Text fontSize={26} fontWeight="bold" color={theme.accentFg}>
+            JH
+          </Text>
+        </View>
+        <Text fontSize={22} fontWeight="bold" color={theme.text}>
+          JHenTai Nitro Locked
+        </Text>
+        <Text fontSize={14} color={theme.textMuted}>
+          {authMessage || 'Authenticate with Face ID or Passcode to unlock.'}
+        </Text>
+        <GlassButton
+          label="Unlock with Face ID / Passcode"
+          active
+          onTap={unlock}
+          layout={{ paddingHorizontal: 22, height: 44 }}
+        />
+      </View>
+    )
+  }
+
   return (
     <NavigationContainer>
       <RootStack.Navigator>

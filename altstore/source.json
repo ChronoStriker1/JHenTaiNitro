@@ -18,6 +18,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.3.0",
+          "buildVersion": "6",
+          "date": "2026-12-02T02:15:00Z",
+          "localizedDescription": "Full JHenTai feature parity update for iOS & iPhone Duo.\n\n- In-App Offline Downloads: download full galleries to on-device storage with Download Groups, live progress, Pause/Resume/Delete, and instant zero-network reading in Bookmarks → Offline Downloads\n- E-Hentai Account Actions: sync Favorites across categories 0–9 with notes (and filter Favorites by category), rate galleries (0.5–5.0★), post & upvote/downvote comments, vote on & add tags, view Torrents (.torrent & magnet links), jump to Parent/Newer versions, Search Similar & Same Uploader\n- Browse & Search Tools: Ranklist / Toplist (Yesterday, Month, Year, All-Time), Search History, Quick Search presets, Tag Autocomplete, Visual Image Search (native iOS Photo Picker), and Jump to Date\n- Reader Upgrades: native Pinch-to-Zoom & Double-Tap Zoom with panning, Vertical Continuous Webtoon Scroll mode, Auto-Page Turning (3s–12s), Save Page to iOS Photos, native Share Sheet, Reload Original Image, and Custom Tap Zone presets\n- Security, Privacy & Power-User Settings: Face ID / Passcode App Lock, App Switcher Privacy Blur, E-Hentai My Tags sync & watched-tag highlighting, Local Block Rules (title/uploader/tag/regex), Custom Proxy/Mirror Origin, and Image Load Retries",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.3.0/JHenTaiNitro-0.3.0.ipa",
+          "size": 16350346,
+          "sha256": "e42a7a88ec1b2cfcfffec70cf9cda8f5334ff4503a5337c00555099ea487e379",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.2.3",
           "buildVersion": "5",
           "date": "2026-12-01T22:22:00Z",

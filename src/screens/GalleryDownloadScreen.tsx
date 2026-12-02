@@ -1,8 +1,14 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
-import { useRoute } from 'nitro-ui-navigation'
-import { Text, useSafeAreaInsets, View } from 'nitro-ui-renderer'
+import { useNavigation, useRoute } from 'nitro-ui-navigation'
+import { Text, TextInput, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { AppScrollView, RemoteImage, TapBox, useTheme } from '../components/ui'
-import { nativeClipboard, openExternalUrl } from '../services/duo'
+import {
+  deleteOfflineDownload,
+  pauseOfflineDownload,
+  resumeOfflineDownload,
+  startOfflineDownload,
+} from '../services/downloadManager'
+import { dismissKeyboard, nativeClipboard, openExternalUrl } from '../services/duo'
 import {
   fetchArchiveInfo,
   requestHHDownload,
@@ -10,7 +16,13 @@ import {
   type GalleryArchiveInfo,
   type GalleryDetail,
 } from '../services/ehApi'
-import { getCookieHeader, hasLoggedIn, useAppStore } from '../services/store'
+import {
+  getCookieHeader,
+  getReadProgress,
+  hasLoggedIn,
+  offlineRecordToDetail,
+  useAppStore,
+} from '../services/store'
 
 function InsetCard({
   header,
@@ -57,11 +69,17 @@ function InsetCard({
 export function GalleryDownloadScreen() {
   const { dark } = useTheme()
   const insets = useSafeAreaInsets()
+  const navigation = useNavigation<any>()
   const route = useRoute<any>()
-  const { settings } = useAppStore()
+  const store = useAppStore()
+  const { settings } = store
   const loggedIn = hasLoggedIn(settings)
 
   const detail: GalleryDetail = route.params.detail
+  const offlineRec = store.offlineGalleries.find((g) => g.gid === detail.gid)
+  const [downloadGroup, setDownloadGroup] = useState(
+    offlineRec?.group || settings.defaultDownloadGroup || 'Default',
+  )
 
   const bg = dark ? '#000000' : '#f2f2f7'
   const card = dark ? '#1c1c1e' : '#ffffff'
@@ -180,6 +198,143 @@ export function GalleryDownloadScreen() {
                 ) : null}
               </View>
             </View>
+
+            {/* In-App Offline Download */}
+            <InsetCard
+              header="In-App Offline Download"
+              footer="Saves every page directly to local app storage so you can read offline anytime from Bookmarks → Offline Downloads."
+              rows={[
+                <View
+                  layout={{
+                    minHeight: 46,
+                    paddingHorizontal: 16,
+                    paddingVertical: 8,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                  }}
+                >
+                  <Text fontSize={15} color={text}>
+                    Download Group
+                  </Text>
+                  <View
+                    layout={{ width: 150, height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
+                    style={{ background: dark ? '#2c2c2e' : '#e5e5ea', cornerRadius: 8 }}
+                  >
+                    <TextInput
+                      defaultValue={downloadGroup}
+                      placeholder="Default"
+                      onTextChanged={(c) => setDownloadGroup(c.text)}
+                      layout={{ flex: 1, height: 32 }}
+                    />
+                  </View>
+                </View>,
+                offlineRec ? (
+                  <View layout={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+                    <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text fontSize={14} fontWeight="semibold" color={text}>
+                        {offlineRec.status === 'completed'
+                          ? 'Downloaded Offline'
+                          : offlineRec.status === 'downloading'
+                            ? 'Downloading Pages...'
+                            : offlineRec.status === 'paused'
+                              ? 'Download Paused'
+                              : offlineRec.status === 'queued'
+                                ? 'Queued...'
+                                : 'Download Incomplete'}
+                      </Text>
+                      <Text fontSize={13} color={sec}>
+                        {`${offlineRec.downloadedPages} / ${offlineRec.pageCount} pages`}
+                      </Text>
+                    </View>
+                    <View
+                      layout={{ height: 6, overflow: 'hidden' }}
+                      style={{ cornerRadius: 3, background: dark ? '#2c2c2e' : '#e5e5ea' }}
+                    >
+                      <View
+                        layout={{
+                          width: `${offlineRec.pageCount > 0 ? Math.min(100, Math.round((offlineRec.downloadedPages / offlineRec.pageCount) * 100)) : 0}%`,
+                          height: 6,
+                        }}
+                        style={{
+                          background:
+                            offlineRec.status === 'completed'
+                              ? green
+                              : offlineRec.status === 'error'
+                                ? red
+                                : blue,
+                        }}
+                      />
+                    </View>
+                    {offlineRec.error ? (
+                      <Text fontSize={12} color={red}>
+                        {offlineRec.error}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null,
+                !offlineRec ? (
+                  <TapBox
+                    onTap={() => {
+                      dismissKeyboard()
+                      startOfflineDownload(detail, downloadGroup)
+                    }}
+                    layout={{ minHeight: 46, paddingHorizontal: 16, justifyContent: 'center' }}
+                  >
+                    <Text fontSize={15} fontWeight="semibold" color={blue}>
+                      {`Download Offline (${detail.pageCount} pages)`}
+                    </Text>
+                  </TapBox>
+                ) : null,
+                offlineRec && offlineRec.downloadedPages > 0 ? (
+                  <TapBox
+                    onTap={() => {
+                      const d = offlineRecordToDetail(offlineRec)
+                      const idx = getReadProgress(offlineRec.gid)
+                      navigation.navigate('Reader', {
+                        detail: d,
+                        initialIndex: Math.max(0, Math.min(idx, Math.max(0, d.pageCount - 1))),
+                      })
+                    }}
+                    layout={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}
+                  >
+                    <Text fontSize={15} fontWeight="semibold" color={green}>
+                      Read Offline Copy
+                    </Text>
+                  </TapBox>
+                ) : null,
+                offlineRec && (offlineRec.status === 'downloading' || offlineRec.status === 'queued') ? (
+                  <TapBox
+                    onTap={() => pauseOfflineDownload(offlineRec.gid)}
+                    layout={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}
+                  >
+                    <Text fontSize={15} color={blue}>
+                      Pause Download
+                    </Text>
+                  </TapBox>
+                ) : offlineRec && offlineRec.status !== 'completed' ? (
+                  <TapBox
+                    onTap={() => resumeOfflineDownload(offlineRec.gid)}
+                    layout={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}
+                  >
+                    <Text fontSize={15} color={blue}>
+                      Resume Download
+                    </Text>
+                  </TapBox>
+                ) : null,
+                offlineRec ? (
+                  <TapBox
+                    onTap={() => deleteOfflineDownload(offlineRec.gid)}
+                    layout={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}
+                  >
+                    <Text fontSize={15} color={red}>
+                      Delete Offline Copy
+                    </Text>
+                  </TapBox>
+                ) : null,
+              ]}
+            />
 
             {/* Status / Error banners */}
             {statusMessage ? (

@@ -1,25 +1,35 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useRef, useState, type ReactNode } from 'react'
 import { useNavigation, useRoute } from 'nitro-ui-navigation'
-import { Text, useSafeAreaInsets, View } from 'nitro-ui-renderer'
+import { Text, TextInput, useSafeAreaInsets, View, type TextInputRef } from 'nitro-ui-renderer'
 import { AppScrollView, TapBox, useTheme } from '../components/ui'
 import {
+  authenticateUser,
   dismissKeyboard,
   isValidIgneous,
   nativeAuth,
   nativeClipboard,
+  nativeOfflineFiles,
   useDuoMetrics,
 } from '../services/duo'
-import type { FeedSource } from '../services/ehApi'
+import { fetchMyTags, type FeedSource } from '../services/ehApi'
 import { clearImageLoaderCache } from '../services/imageCache'
 import {
+  addBlockRule,
+  clearAllOfflineGalleries,
   clearHistory,
   getCookieHeader,
   hasLoggedIn,
   logoutAccount,
+  removeBlockRule,
   resetPreferences,
+  setMyTags,
+  toggleBlockRule,
   updateSettings,
   useAppStore,
+  type BlockRuleTarget,
   type BrowseListMode,
+  type ReaderMode,
+  type TapZonePreset,
   type ThemeMode,
 } from '../services/store'
 
@@ -29,6 +39,8 @@ export type SettingsCategoryId =
   | 'reader'
   | 'browsing'
   | 'downloads'
+  | 'tagsBlocks'
+  | 'security'
   | 'storage'
 
 interface ApplePalette {
@@ -344,16 +356,20 @@ function InfoRow({
 function ActionRow({
   title,
   destructive,
+  disabled,
   onTap,
 }: {
   title: string
   destructive?: boolean
+  disabled?: boolean
   onTap: () => void
 }) {
   const p = useApplePalette()
   return (
     <TapBox
-      onTap={onTap}
+      onTap={() => {
+        if (!disabled) onTap()
+      }}
       layout={{
         minHeight: 44,
         paddingHorizontal: 16,
@@ -361,7 +377,11 @@ function ActionRow({
         justifyContent: 'center',
       }}
     >
-      <Text fontSize={15} fontWeight="regular" color={destructive ? p.red : p.blue}>
+      <Text
+        fontSize={15}
+        fontWeight="regular"
+        color={disabled ? p.secondary : destructive ? p.red : p.blue}
+      >
         {title}
       </Text>
     </TapBox>
@@ -435,6 +455,8 @@ const CATEGORY_TITLES: Record<SettingsCategoryId, string> = {
   reader: 'Reader & iPhone Duo',
   browsing: 'Browsing & Comments',
   downloads: 'Downloads & H@H',
+  tagsBlocks: 'My Tags & Block Rules',
+  security: 'Security & Network',
   storage: 'Storage & About',
 }
 
@@ -442,13 +464,20 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
   const p = useApplePalette()
   const duo = useDuoMetrics()
   const navigation = useNavigation<any>()
-  const { settings } = useAppStore()
+  const store = useAppStore()
+  const { settings } = store
   const loggedIn = hasLoggedIn(settings)
   const hasIgneous = isValidIgneous(settings.igneous)
 
   const [refreshingIgneous, setRefreshingIgneous] = useState(false)
+  const [syncingMyTags, setSyncingMyTags] = useState(false)
+  const [blockPattern, setBlockPattern] = useState('')
+  const [blockTarget, setBlockTarget] = useState<BlockRuleTarget>('tag')
+  const [blockRegex, setBlockRegex] = useState(false)
+  const [domainDraft, setDomainDraft] = useState(settings.customDomain)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const blockInputRef = useRef<TextInputRef | null>(null)
 
   const handleRefreshIgneous = async () => {
     if (refreshingIgneous || !loggedIn) return
@@ -753,6 +782,41 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
         <InsetGroup
           header="Sizing & Performance"
           rows={[
+            <SegmentedRow<ReaderMode>
+              title="Reader Mode"
+              value={settings.readerMode}
+              options={[
+                { value: 'paged', label: 'Paged / Book' },
+                { value: 'webtoon', label: 'Webtoon Scroll' },
+              ]}
+              onSelect={(readerMode) => updateSettings({ readerMode })}
+            />,
+            <SegmentedRow<number>
+              title="Auto-Page Turn"
+              value={settings.autoPageTurnSeconds}
+              options={[
+                { value: 0, label: 'Off' },
+                { value: 3, label: '3s' },
+                { value: 5, label: '5s' },
+                { value: 8, label: '8s' },
+                { value: 12, label: '12s' },
+              ]}
+              onSelect={(autoPageTurnSeconds) => updateSettings({ autoPageTurnSeconds })}
+            />,
+            <SegmentedRow<TapZonePreset>
+              title="Tap Zone Layout"
+              value={settings.tapZonePreset}
+              options={[
+                { value: 'standard', label: 'Std' },
+                { value: 'inverted', label: 'Invert' },
+                { value: 'leftHanded', label: 'Left' },
+                { value: 'rightHanded', label: 'Right' },
+                { value: 'edgesOnly', label: 'Edges' },
+              ]}
+              onSelect={(tapZonePreset) =>
+                updateSettings({ tapZonePreset, invertTapZones: tapZonePreset === 'inverted' })
+              }
+            />,
             <SegmentedRow<number>
               title="Page Spacing"
               value={settings.readerPageSpacing}
@@ -807,6 +871,11 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
               title="Latest"
               selected={settings.defaultFeed === 'latest'}
               onTap={() => updateSettings({ defaultFeed: 'latest' })}
+            />,
+            <CheckRow
+              title="Ranklist (Toplist)"
+              selected={settings.defaultFeed === 'ranklist'}
+              onTap={() => updateSettings({ defaultFeed: 'ranklist' })}
             />,
             <CheckRow
               title="Watched"
@@ -924,6 +993,250 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
             />,
           ]}
         />
+
+        <InsetGroup
+          header="In-App Offline Storage"
+          footer="Offline galleries are saved to local app storage and readable without internet in Bookmarks → Offline Downloads."
+          rows={[
+            <InfoRow
+              title="Downloaded Galleries"
+              value={`${store.offlineGalleries.length} (${(nativeOfflineFiles.totalSizeBytes() / (1024 * 1024)).toFixed(1)} MB)`}
+            />,
+            <ActionRow
+              title="Delete All Offline Downloads"
+              destructive
+              onTap={() => {
+                clearAllOfflineGalleries()
+                setNotice('Deleted all offline gallery downloads.')
+              }}
+            />,
+          ]}
+        />
+      </View>
+    )
+  }
+
+  if (category === 'tagsBlocks') {
+    const watchedTags = store.myTags.filter((t) => t.watched)
+    const hiddenTags = store.myTags.filter((t) => t.hidden)
+    return (
+      <View layout={{ gap: 20 }}>
+        {banner}
+
+        <InsetGroup
+          header="E-Hentai My Tags / Tag Sets"
+          footer="Syncing My Tags highlights your watched tags in color on Browse cards & Details and adds them to search autocomplete."
+          rows={[
+            <InfoRow
+              title="Synced My Tags"
+              value={`${watchedTags.length} watched · ${hiddenTags.length} hidden`}
+            />,
+            <ActionRow
+              title={syncingMyTags ? 'Syncing My Tags...' : 'Sync My Tags from E-Hentai'}
+              disabled={!loggedIn || syncingMyTags}
+              onTap={async () => {
+                if (!loggedIn || syncingMyTags) return
+                setSyncingMyTags(true)
+                setError(null)
+                setNotice(null)
+                try {
+                  const list = await fetchMyTags(settings.useExHentai, getCookieHeader())
+                  setMyTags(list)
+                  setNotice(`Synced ${list.length} tags from E-Hentai My Tags.`)
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e))
+                } finally {
+                  setSyncingMyTags(false)
+                }
+              }}
+            />,
+            ...watchedTags.slice(0, 15).map((t) => (
+              <InfoRow key={t.tag} title={t.tag} value={`Weight ${t.weight}`} />
+            )),
+          ]}
+        />
+
+        <InsetGroup
+          header="Add Local Block Rule"
+          footer="Local block rules hide matching galleries in Browse on-device without consuming E-Hentai's account tag limit."
+          rows={[
+            <SegmentedRow<BlockRuleTarget>
+              title="Match Field"
+              value={blockTarget}
+              options={[
+                { value: 'tag', label: 'Tag' },
+                { value: 'title', label: 'Title' },
+                { value: 'uploader', label: 'Uploader' },
+                { value: 'any', label: 'Any' },
+              ]}
+              onSelect={setBlockTarget}
+            />,
+            <ToggleRow
+              title="Regular Expression (Regex)"
+              value={blockRegex}
+              onToggle={() => setBlockRegex((v) => !v)}
+            />,
+            <View layout={{ paddingHorizontal: 16, paddingVertical: 10, gap: 10 }}>
+              <View
+                layout={{ height: 38, paddingHorizontal: 10, justifyContent: 'center' }}
+                style={{ background: p.segmentBg, cornerRadius: 9 }}
+              >
+                <TextInput
+                  ref={blockInputRef as any}
+                  defaultValue={blockPattern}
+                  placeholder="e.g. ai generated or female:guro"
+                  onTextChanged={(c) => setBlockPattern(c.text)}
+                  layout={{ flex: 1, height: 34 }}
+                />
+              </View>
+            </View>,
+            <ActionRow
+              title="Add Block Rule"
+              onTap={() => {
+                dismissKeyboard()
+                if (!blockPattern.trim()) {
+                  setError('Enter a tag, title keyword, uploader, or regex pattern first.')
+                  return
+                }
+                addBlockRule({
+                  target: blockTarget,
+                  pattern: blockPattern.trim(),
+                  isRegex: blockRegex,
+                  enabled: true,
+                })
+                setBlockPattern('')
+                blockInputRef.current?.setText('')
+                setError(null)
+                setNotice('Added local block rule.')
+              }}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header={`Active Block Rules (${store.blockRules.length})`}
+          rows={
+            store.blockRules.length === 0
+              ? [<InfoRow title="No local block rules configured" />]
+              : store.blockRules.map((rule) => (
+                  <View
+                    key={rule.id}
+                    layout={{
+                      minHeight: 46,
+                      paddingHorizontal: 16,
+                      paddingVertical: 8,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <TapBox onTap={() => toggleBlockRule(rule.id)} layout={{ flex: 1, gap: 2 }}>
+                      <Text fontSize={14.5} color={rule.enabled ? p.text : p.secondary} numberOfLines={1}>
+                        {rule.pattern}
+                      </Text>
+                      <Text fontSize={11.5} color={p.secondary}>
+                        {`${rule.target.toUpperCase()}${rule.isRegex ? ' · Regex' : ''}${rule.enabled ? '' : ' · Disabled'}`}
+                      </Text>
+                    </TapBox>
+                    <TapBox
+                      onTap={() => removeBlockRule(rule.id)}
+                      layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
+                    >
+                      <Text fontSize={13} color={p.red}>
+                        Delete
+                      </Text>
+                    </TapBox>
+                  </View>
+                ))
+          }
+        />
+      </View>
+    )
+  }
+
+  if (category === 'security') {
+    return (
+      <View layout={{ gap: 20 }}>
+        {banner}
+
+        <InsetGroup
+          header="Security & Privacy"
+          footer="Face ID / Passcode Lock protects the app on launch. Privacy Blur masks the screen in the iOS App Switcher."
+          rows={[
+            <ToggleRow
+              title="Face ID / Passcode App Lock"
+              value={settings.appLockEnabled}
+              onToggle={async () => {
+                if (!settings.appLockEnabled) {
+                  const ok = await authenticateUser('Enable Face ID / Passcode Lock for JHenTai Nitro')
+                  if (ok) {
+                    updateSettings({ appLockEnabled: true })
+                    setNotice('App Lock enabled.')
+                  } else {
+                    setError('Authentication cancelled.')
+                  }
+                } else {
+                  updateSettings({ appLockEnabled: false })
+                  setNotice('App Lock disabled.')
+                }
+              }}
+            />,
+            <ToggleRow
+              title="App Switcher Privacy Blur"
+              value={settings.privacyBlurEnabled}
+              onToggle={() => updateSettings({ privacyBlurEnabled: !settings.privacyBlurEnabled })}
+            />,
+          ]}
+        />
+
+        <InsetGroup
+          header="Network & Custom Proxy / Mirror"
+          footer="Leave Custom Host empty to connect directly to e-hentai.org / exhentai.org. Use an https:// reverse proxy origin if your network blocks direct access."
+          rows={[
+            <View layout={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}>
+              <Text fontSize={14} color={p.text}>
+                Custom Proxy / Mirror Origin
+              </Text>
+              <View
+                layout={{ height: 38, paddingHorizontal: 10, justifyContent: 'center' }}
+                style={{ background: p.segmentBg, cornerRadius: 9 }}
+              >
+                <TextInput
+                  defaultValue={domainDraft}
+                  placeholder="https://... (leave empty for default)"
+                  onTextChanged={(c) => setDomainDraft(c.text)}
+                  layout={{ flex: 1, height: 34 }}
+                />
+              </View>
+            </View>,
+            <ActionRow
+              title="Save Custom Host"
+              onTap={() => {
+                dismissKeyboard()
+                const cleaned = domainDraft.trim()
+                if (cleaned && !/^https?:\/\//i.test(cleaned)) {
+                  setError('Custom host must start with https:// or http:// (or leave blank).')
+                  return
+                }
+                updateSettings({ customDomain: cleaned })
+                setError(null)
+                setNotice(cleaned ? `Using custom origin: ${cleaned}` : 'Restored default E-Hentai / ExHentai host.')
+              }}
+            />,
+            <SegmentedRow<number>
+              title="Image Load Retries"
+              value={settings.imageLoadRetries}
+              options={[
+                { value: 0, label: '0' },
+                { value: 1, label: '1' },
+                { value: 2, label: '2' },
+                { value: 3, label: '3' },
+              ]}
+              onSelect={(imageLoadRetries) => updateSettings({ imageLoadRetries })}
+            />,
+          ]}
+        />
       </View>
     )
   }
@@ -983,7 +1296,7 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
         header="About"
         rows={[
           <InfoRow title="App" value="JHenTai Nitro" />,
-          <InfoRow title="Version" value="0.2.3 (Build 4)" />,
+          <InfoRow title="Version" value="0.3.0 (Build 6)" />,
           <InfoRow title="Bundle ID" value="top.jtmonster.jhentai.nitro" />,
         ]}
       />
@@ -1021,7 +1334,8 @@ export function SettingsScreen() {
   const duo = useDuoMetrics()
   const insets = useSafeAreaInsets()
   const navigation = useNavigation<any>()
-  const { settings } = useAppStore()
+  const store = useAppStore()
+  const { settings } = store
   const loggedIn = hasLoggedIn(settings)
   const hasIgneous = isValidIgneous(settings.igneous)
 
@@ -1165,10 +1479,33 @@ export function SettingsScreen() {
       <InsetGroup
         rows={[
           <SidebarCategoryRow
+            glyph="TG"
+            badgeBg="#ff2d55"
+            title="My Tags & Block Rules"
+            detail={store.blockRules.length > 0 ? `${store.blockRules.length} rules` : `${store.myTags.length} tags`}
+            selected={isSplit && selectedCategory === 'tagsBlocks'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('tagsBlocks')}
+          />,
+          <SidebarCategoryRow
+            glyph="LK"
+            badgeBg="#32ade6"
+            title="Security & Network"
+            detail={settings.appLockEnabled ? 'Locked' : settings.privacyBlurEnabled ? 'Blur' : 'Off'}
+            selected={isSplit && selectedCategory === 'security'}
+            showChevron={!isSplit}
+            onTap={() => openCategory('security')}
+          />,
+        ]}
+      />
+
+      <InsetGroup
+        rows={[
+          <SidebarCategoryRow
             glyph="i"
             badgeBg="#8e8e93"
             title="Storage & About"
-            detail="v0.2.3"
+            detail="v0.3.0"
             selected={isSplit && selectedCategory === 'storage'}
             showChevron={!isSplit}
             onTap={() => openCategory('storage')}

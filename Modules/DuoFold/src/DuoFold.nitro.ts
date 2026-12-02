@@ -57,4 +57,16 @@ export declare class DuoFold extends HybridObject {
   startScrollEndObserver(onNearBottom: () => void): void
   stopScrollEndObserver(): void
   openUrl(url: string): void
+  authenticateUser(reason: string): Promise<boolean>
+  setPrivacyBlurEnabled(enabled: boolean): void
+  saveImageToPhotos(imageUrl: string, cookieHeader: string): Promise<string>
+  shareItem(content: string, isLocalFile: boolean): void
+  pickImageBase64(): Promise<string | undefined>
+  downloadFile(url: string, relativePath: string, cookieHeader: string): Promise<boolean>
+  localFileExists(relativePath: string): boolean
+  readLocalFileBase64(relativePath: string): Promise<string | undefined>
+  deleteLocalDirectory(relativePath: string): void
+  getDownloadsSizeBytes(): number
+  startReaderPinchObserver(onScaleChange: (scale: number) => void): void
+  stopReaderPinchObserver(): void
 }

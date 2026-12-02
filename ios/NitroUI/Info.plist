@@ -15,6 +15,10 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find NitroUI dev servers on your network.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Use Face ID to unlock JHenTai Nitro.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save gallery pages to your Photos library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

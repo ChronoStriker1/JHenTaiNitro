@@ -1,4 +1,7 @@
 import Foundation
+import LocalAuthentication
+import Photos
+import PhotosUI
 import UIKit
 import WebKit
 internal import NitroModules
@@ -6,6 +9,9 @@ internal import NitroModules
 final class HybridDuoFold: HybridDuoFoldSpec {
   private var tracker: DuoDivisionTrackerView?
   private var keyboardHelper: DuoKeyboardDismissHelper?
+  private var privacyBlurHelper: DuoPrivacyBlurHelper?
+  private var pinchHelper: DuoReaderPinchHelper?
+  private var activePicker: DuoPhotoPickerCoordinator?
   private var callback: (any Callback<ScreenMetrics, Void>)?
   private var scrollEndCallback: (any Callback<(), Void>)?
   private var scrollPollTimer: Timer?
@@ -187,6 +193,188 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     guard let parsed = URL(string: url) else { return }
     DispatchQueue.main.async {
       UIApplication.shared.open(parsed, options: [:], completionHandler: nil)
+    }
+  }
+
+  func authenticateUser(reason: String) throws -> any Promise<Bool> {
+    return .async {
+      let context = LAContext()
+      var error: NSError?
+      let policy: LAPolicy = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        ? .deviceOwnerAuthentication
+        : .deviceOwnerAuthenticationWithBiometrics
+      guard context.canEvaluatePolicy(policy, error: &error) else {
+        // Simulator or device without passcode/biometrics set up: allow unlock rather than locking user out
+        return true
+      }
+      return await withCheckedContinuation { continuation in
+        context.evaluatePolicy(policy, localizedReason: reason) { success, _ in
+          continuation.resume(returning: success)
+        }
+      }
+    }
+  }
+
+  func setPrivacyBlurEnabled(enabled: Bool) throws {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if self.privacyBlurHelper == nil {
+        self.privacyBlurHelper = DuoPrivacyBlurHelper(windowProvider: { [weak self] in
+          self?.activeWindow()
+        })
+      }
+      self.privacyBlurHelper?.setEnabled(enabled)
+    }
+  }
+
+  func saveImageToPhotos(imageUrl: String, cookieHeader: String) throws -> any Promise<String> {
+    return .async {
+      do {
+        let data: Data
+        if imageUrl.hasPrefix("local://") {
+          let rel = String(imageUrl.dropFirst("local://".count))
+          guard let localData = DuoOfflineFileStore.readData(relativePath: rel) else {
+            return "Error: Local image file not found."
+          }
+          data = localData
+        } else {
+          guard let parsed = URL(string: imageUrl) else {
+            return "Error: Invalid image URL."
+          }
+          var req = URLRequest(url: parsed)
+          req.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            forHTTPHeaderField: "User-Agent"
+          )
+          if !cookieHeader.isEmpty {
+            req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+          }
+          let (fetched, response) = try await URLSession.shared.data(for: req)
+          if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            return "Error: Failed to download image (HTTP \(http.statusCode))."
+          }
+          data = fetched
+        }
+        guard let image = UIImage(data: data) else {
+          return "Error: Could not decode image."
+        }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+          return "Error: Photos permission denied. Enable Photos access in iOS Settings."
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+          PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }
+        return "Saved to Photos"
+      } catch {
+        return "Error: \(error.localizedDescription)"
+      }
+    }
+  }
+
+  func shareItem(content: String, isLocalFile: Bool) throws {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let presenter = self.topViewController() else { return }
+      var items: [Any] = []
+      if isLocalFile {
+        let rel = content.hasPrefix("local://") ? String(content.dropFirst("local://".count)) : content
+        if let fileUrl = DuoOfflineFileStore.fileUrlIfExists(relativePath: rel) {
+          if let data = try? Data(contentsOf: fileUrl), let img = UIImage(data: data) {
+            items.append(img)
+          } else {
+            items.append(fileUrl)
+          }
+        }
+      } else if let url = URL(string: content), content.hasPrefix("http") {
+        items.append(url)
+      } else {
+        items.append(content)
+      }
+      if items.isEmpty { return }
+      let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+      if let pop = vc.popoverPresentationController {
+        pop.sourceView = presenter.view
+        pop.sourceRect = CGRect(
+          x: presenter.view.bounds.midX,
+          y: presenter.view.bounds.midY,
+          width: 1,
+          height: 1
+        )
+        pop.permittedArrowDirections = []
+      }
+      presenter.present(vc, animated: true)
+    }
+  }
+
+  func pickImageBase64() throws -> any Promise<String?> {
+    return .async { [weak self] in
+      guard let self else { return nil }
+      return await self.presentPhotoPickerBase64()
+    }
+  }
+
+  @MainActor
+  private func presentPhotoPickerBase64() async -> String? {
+    activeWindow()?.endEditing(true)
+    guard let presenter = topViewController() else { return nil }
+    return await withCheckedContinuation { continuation in
+      let coord = DuoPhotoPickerCoordinator { [weak self] base64 in
+        self?.activePicker = nil
+        continuation.resume(returning: base64)
+      }
+      self.activePicker = coord
+      var config = PHPickerConfiguration(photoLibrary: .shared())
+      config.filter = .images
+      config.selectionLimit = 1
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = coord
+      presenter.present(picker, animated: true)
+    }
+  }
+
+  func downloadFile(url: String, relativePath: String, cookieHeader: String) throws -> any Promise<Bool> {
+    return .async {
+      return await DuoOfflineFileStore.download(url: url, relativePath: relativePath, cookieHeader: cookieHeader)
+    }
+  }
+
+  func localFileExists(relativePath: String) throws -> Bool {
+    return DuoOfflineFileStore.exists(relativePath: relativePath)
+  }
+
+  func readLocalFileBase64(relativePath: String) throws -> any Promise<String?> {
+    return .async {
+      guard let data = DuoOfflineFileStore.readData(relativePath: relativePath) else {
+        return nil
+      }
+      return data.base64EncodedString()
+    }
+  }
+
+  func deleteLocalDirectory(relativePath: String) throws {
+    DuoOfflineFileStore.deleteDirectory(relativePath: relativePath)
+  }
+
+  func getDownloadsSizeBytes() throws -> Double {
+    return Double(DuoOfflineFileStore.totalSizeBytes())
+  }
+
+  func startReaderPinchObserver(onScaleChange: any Callback<Double, Void>) throws {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = self.activeWindow() else { return }
+      self.pinchHelper?.detach()
+      let helper = DuoReaderPinchHelper(onScaleChange: { scale in
+        try? onScaleChange.callSync(scale)
+      })
+      helper.attach(to: window)
+      self.pinchHelper = helper
+    }
+  }
+
+  func stopReaderPinchObserver() throws {
+    DispatchQueue.main.async { [weak self] in
+      self?.pinchHelper?.detach()
+      self?.pinchHelper = nil
     }
   }
 
@@ -1279,6 +1467,259 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
       }
     } else {
       onFinish(result)
+    }
+  }
+}
+
+private enum DuoOfflineFileStore {
+  private static let folderName = "JHenTaiDownloads"
+
+  static var rootDirectory: URL {
+    let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let dir = docs.appendingPathComponent(folderName, isDirectory: true)
+    if !FileManager.default.fileExists(atPath: dir.path) {
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    return dir
+  }
+
+  static func resolvedUrl(relativePath: String) -> URL? {
+    let cleaned = relativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard !cleaned.isEmpty, !cleaned.contains("..") else { return nil }
+    return rootDirectory.appendingPathComponent(cleaned)
+  }
+
+  static func exists(relativePath: String) -> Bool {
+    guard let url = resolvedUrl(relativePath: relativePath) else { return false }
+    return FileManager.default.fileExists(atPath: url.path)
+  }
+
+  static func fileUrlIfExists(relativePath: String) -> URL? {
+    guard let url = resolvedUrl(relativePath: relativePath),
+          FileManager.default.fileExists(atPath: url.path) else {
+      return nil
+    }
+    return url
+  }
+
+  static func readData(relativePath: String) -> Data? {
+    guard let url = fileUrlIfExists(relativePath: relativePath) else { return nil }
+    return try? Data(contentsOf: url)
+  }
+
+  static func download(url: String, relativePath: String, cookieHeader: String) async -> Bool {
+    guard let remoteUrl = URL(string: url),
+          let destUrl = resolvedUrl(relativePath: relativePath) else {
+      return false
+    }
+    do {
+      let parent = destUrl.deletingLastPathComponent()
+      if !FileManager.default.fileExists(atPath: parent.path) {
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+      }
+      var req = URLRequest(url: remoteUrl)
+      req.timeoutInterval = 30
+      req.setValue(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+        forHTTPHeaderField: "User-Agent"
+      )
+      if !cookieHeader.isEmpty {
+        req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+      }
+      let (data, response) = try await URLSession.shared.data(for: req)
+      if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+        return false
+      }
+      guard data.count > 256 else { return false }
+      try data.write(to: destUrl, options: [.atomic])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  static func deleteDirectory(relativePath: String) {
+    let target: URL
+    if relativePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      target = rootDirectory
+    } else if let resolved = resolvedUrl(relativePath: relativePath) {
+      target = resolved
+    } else {
+      return
+    }
+    try? FileManager.default.removeItem(at: target)
+  }
+
+  static func totalSizeBytes() -> Int64 {
+    let fm = FileManager.default
+    guard let enumerator = fm.enumerator(
+      at: rootDirectory,
+      includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+      options: [.skipsHiddenFiles]
+    ) else {
+      return 0
+    }
+    var total: Int64 = 0
+    for case let fileURL as URL in enumerator {
+      if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+         values.isRegularFile == true,
+         let size = values.fileSize {
+        total += Int64(size)
+      }
+    }
+    return total
+  }
+}
+
+@MainActor
+private final class DuoPrivacyBlurHelper {
+  private let windowProvider: () -> UIWindow?
+  private var enabled = false
+  private var blurView: UIVisualEffectView?
+
+  init(windowProvider: @escaping () -> UIWindow?) {
+    self.windowProvider = windowProvider
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleWillResignActive),
+      name: UIApplication.willResignActiveNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleDidBecomeActive),
+      name: UIApplication.didBecomeActiveNotification,
+      object: nil
+    )
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  func setEnabled(_ value: Bool) {
+    enabled = value
+    if !value {
+      removeBlur()
+    }
+  }
+
+  @objc private func handleWillResignActive() {
+    guard enabled, blurView == nil, let window = windowProvider() else { return }
+    let effect = UIBlurEffect(style: .systemChromeMaterial)
+    let view = UIVisualEffectView(effect: effect)
+    view.frame = window.bounds
+    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.isUserInteractionEnabled = false
+    window.addSubview(view)
+    blurView = view
+  }
+
+  @objc private func handleDidBecomeActive() {
+    removeBlur()
+  }
+
+  private func removeBlur() {
+    blurView?.removeFromSuperview()
+    blurView = nil
+  }
+}
+
+@MainActor
+private final class DuoReaderPinchHelper: NSObject, UIGestureRecognizerDelegate {
+  private let onScaleChange: (Double) -> Void
+  private weak var attachedWindow: UIWindow?
+  private var recognizer: UIPinchGestureRecognizer?
+  private var lastEmit: TimeInterval = 0
+
+  init(onScaleChange: @escaping (Double) -> Void) {
+    self.onScaleChange = onScaleChange
+    super.init()
+  }
+
+  func attach(to window: UIWindow) {
+    detach()
+    let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+    pinch.cancelsTouchesInView = false
+    pinch.delegate = self
+    window.addGestureRecognizer(pinch)
+    self.recognizer = pinch
+    self.attachedWindow = window
+  }
+
+  func detach() {
+    if let recognizer, let attachedWindow {
+      attachedWindow.removeGestureRecognizer(recognizer)
+    }
+    recognizer = nil
+    attachedWindow = nil
+  }
+
+  @objc private func handlePinch(_ gr: UIPinchGestureRecognizer) {
+    if gr.state == .changed || gr.state == .ended {
+      let now = Date().timeIntervalSince1970
+      if gr.state == .changed && now - lastEmit < 0.05 { return }
+      lastEmit = now
+      let factor = Double(gr.scale)
+      gr.scale = 1.0
+      if abs(factor - 1.0) > 0.015 {
+        onScaleChange(factor)
+      }
+    }
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    return true
+  }
+}
+
+private final class DuoPhotoPickerCoordinator: NSObject, PHPickerViewControllerDelegate {
+  private let completion: (String?) -> Void
+  private var didComplete = false
+
+  init(completion: @escaping (String?) -> Void) {
+    self.completion = completion
+  }
+
+  private func finish(_ value: String?) {
+    guard !didComplete else { return }
+    didComplete = true
+    DispatchQueue.main.async {
+      self.completion(value)
+    }
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard let provider = results.first?.itemProvider,
+          provider.canLoadObject(ofClass: UIImage.self) else {
+      finish(nil)
+      return
+    }
+    provider.loadObject(ofClass: UIImage.self) { [weak self] obj, _ in
+      guard let image = obj as? UIImage else {
+        self?.finish(nil)
+        return
+      }
+      let maxSide: CGFloat = 1024
+      let size = image.size
+      var finalImg = image
+      if max(size.width, size.height) > maxSide {
+        let ratio = maxSide / max(size.width, size.height)
+        let target = CGSize(width: size.width * ratio, height: size.height * ratio)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        finalImg = renderer.image { _ in
+          image.draw(in: CGRect(origin: .zero, size: target))
+        }
+      }
+      guard let jpeg = finalImg.jpegData(compressionQuality: 0.85) else {
+        self?.finish(nil)
+        return
+      }
+      self?.finish(jpeg.base64EncodedString())
     }
   }
 }

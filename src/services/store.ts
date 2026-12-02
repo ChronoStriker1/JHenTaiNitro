@@ -2,25 +2,75 @@ import { useSyncExternalStore } from 'react'
 import {
   isValidIgneous,
   nativeAuth,
+  nativeOfflineFiles,
   nativeStorage,
   setAppearanceMode,
+  setPrivacyBlurEnabled,
   type LoginCookieResult,
 } from './duo'
 import {
   DEFAULT_SEARCH_FILTERS,
   normalizeFilters,
+  setCustomOrigin,
   type FeedSource,
+  type GalleryDetail,
   type GallerySummary,
+  type MyTagEntry,
   type SearchFilters,
 } from './ehApi'
-import { setImageCookieHeader } from './imageCache'
+import { setImageCookieHeader, setMaxImageRetries } from './imageCache'
 
 export interface HistoryItem extends GallerySummary {
   lastReadAt: number
 }
 
+export interface QuickSearchPreset {
+  id: string
+  name: string
+  query: string
+  filters: SearchFilters
+}
+
+export type BlockRuleTarget = 'title' | 'uploader' | 'tag' | 'any'
+
+export interface LocalBlockRule {
+  id: string
+  target: BlockRuleTarget
+  pattern: string
+  isRegex: boolean
+  enabled: boolean
+}
+
+export type OfflineDownloadStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'error'
+
+export interface OfflineGalleryRecord {
+  gid: number
+  token: string
+  url: string
+  title: string
+  japaneseTitle?: string
+  category: string
+  uploader: string
+  publishTime: string
+  rating: number
+  pageCount: number
+  fileSize: string
+  coverUrl: string
+  localCoverPath?: string
+  group: string
+  status: OfflineDownloadStatus
+  downloadedPages: number
+  error?: string
+  addedAt: number
+  pagePaths: Record<number, string>
+  tags: string[]
+  tagsByNamespace: Record<string, string[]>
+}
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type BrowseListMode = 'grid' | 'compactList' | 'minimalList'
+export type ReaderMode = 'paged' | 'webtoon'
+export type TapZonePreset = 'standard' | 'inverted' | 'leftHanded' | 'rightHanded' | 'edgesOnly'
 
 export interface AppSettings {
   // Account & Site
@@ -37,12 +87,15 @@ export interface AppSettings {
   gridColumns: number // 0 = Auto (fold-aware 4/2)
   detailThumbColumns: number // 0 = Auto (3)
   // Reader & iPhone Duo
+  readerMode: ReaderMode
   autoBookModeInLandscape: boolean
   readingOrder: 'rtl' | 'ltr'
   firstPageAlone: boolean
   keepScreenAwake: boolean
   showReaderStatusBar: boolean
   invertTapZones: boolean
+  tapZonePreset: TapZonePreset
+  autoPageTurnSeconds: number // 0 = off
   readerPageSpacing: number // 0 | 4 | 8 | 12
   preloadPageCount: number // 1 | 2 | 3 | 5
   readerWidthPercent: number // 100 | 90 | 80
@@ -58,6 +111,13 @@ export interface AppSettings {
   preferredHHResolution: 'org' | '2400' | '1600' | '1280' | '980' | '780'
   preferredArchiveQuality: 'original' | 'resample'
   openUnlockedArchiveInSafari: boolean
+  defaultDownloadGroup: string
+  // Security & Privacy
+  appLockEnabled: boolean
+  privacyBlurEnabled: boolean
+  // Network
+  customDomain: string
+  imageLoadRetries: number
 }
 
 interface StoreState {
@@ -66,7 +126,18 @@ interface StoreState {
   history: HistoryItem[]
   bookmarks: GallerySummary[]
   readProgress: Record<string, number>
+  searchHistory: string[]
+  quickSearches: QuickSearchPreset[]
+  blockRules: LocalBlockRule[]
+  favoriteCategories: string[]
+  myTags: MyTagEntry[]
+  offlineGalleries: OfflineGalleryRecord[]
 }
+
+export const DEFAULT_FAVORITE_CATEGORIES: string[] = Array.from(
+  { length: 10 },
+  (_, i) => `Favorites ${i}`,
+)
 
 export const DEFAULT_SETTINGS: AppSettings = {
   useExHentai: false,
@@ -80,12 +151,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   listMode: 'grid',
   gridColumns: 0,
   detailThumbColumns: 0,
+  readerMode: 'paged',
   autoBookModeInLandscape: true,
   readingOrder: 'rtl',
   firstPageAlone: true,
   keepScreenAwake: true,
   showReaderStatusBar: true,
   invertTapZones: false,
+  tapZonePreset: 'standard',
+  autoPageTurnSeconds: 0,
   readerPageSpacing: 0,
   preloadPageCount: 2,
   readerWidthPercent: 100,
@@ -99,6 +173,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preferredHHResolution: 'org',
   preferredArchiveQuality: 'original',
   openUnlockedArchiveInSafari: true,
+  defaultDownloadGroup: 'Default',
+  appLockEnabled: false,
+  privacyBlurEnabled: false,
+  customDomain: '',
+  imageLoadRetries: 2,
 }
 
 function buildCookieHeader(s: AppSettings): string {
@@ -110,16 +189,44 @@ function buildCookieHeader(s: AppSettings): string {
   return parts.join('; ')
 }
 
+const loadedSettings: AppSettings = {
+  ...DEFAULT_SETTINGS,
+  ...nativeStorage.getJson<Partial<AppSettings>>('settings', {}),
+}
+
+// Recover any interrupted downloads from a previous app session as 'paused'
+const loadedOffline = nativeStorage
+  .getJson<OfflineGalleryRecord[]>('offlineGalleries', [])
+  .map((item) =>
+    item.status === 'downloading' || item.status === 'queued'
+      ? { ...item, status: 'paused' as OfflineDownloadStatus }
+      : item,
+  )
+
 let state: StoreState = {
-  settings: { ...DEFAULT_SETTINGS, ...nativeStorage.getJson<Partial<AppSettings>>('settings', {}) },
-  filters: normalizeFilters(nativeStorage.getJson<Partial<SearchFilters> & { language?: string }>('filters', {})),
+  settings: loadedSettings,
+  filters: normalizeFilters(
+    nativeStorage.getJson<Partial<SearchFilters> & { language?: string }>('filters', {}),
+  ),
   history: nativeStorage.getJson<HistoryItem[]>('history', []),
   bookmarks: nativeStorage.getJson<GallerySummary[]>('bookmarks', []),
   readProgress: nativeStorage.getJson<Record<string, number>>('readProgress', {}),
+  searchHistory: nativeStorage.getJson<string[]>('searchHistory', []),
+  quickSearches: nativeStorage.getJson<QuickSearchPreset[]>('quickSearches', []),
+  blockRules: nativeStorage.getJson<LocalBlockRule[]>('blockRules', []),
+  favoriteCategories: nativeStorage.getJson<string[]>(
+    'favoriteCategories',
+    DEFAULT_FAVORITE_CATEGORIES,
+  ),
+  myTags: nativeStorage.getJson<MyTagEntry[]>('myTags', []),
+  offlineGalleries: loadedOffline,
 }
 
 setImageCookieHeader(buildCookieHeader(state.settings))
 setAppearanceMode(state.settings.themeMode)
+setPrivacyBlurEnabled(state.settings.privacyBlurEnabled)
+setCustomOrigin(state.settings.customDomain)
+setMaxImageRetries(state.settings.imageLoadRetries)
 
 const listeners = new Set<() => void>()
 
@@ -156,6 +263,15 @@ export function updateSettings(patch: Partial<AppSettings>): void {
   if (patch.themeMode !== undefined) {
     setAppearanceMode(patch.themeMode)
   }
+  if (patch.privacyBlurEnabled !== undefined) {
+    setPrivacyBlurEnabled(patch.privacyBlurEnabled)
+  }
+  if (patch.customDomain !== undefined) {
+    setCustomOrigin(patch.customDomain)
+  }
+  if (patch.imageLoadRetries !== undefined) {
+    setMaxImageRetries(patch.imageLoadRetries)
+  }
   emit()
 }
 
@@ -163,7 +279,6 @@ export function resetPreferences(): void {
   const s = state.settings
   updateSettings({
     ...DEFAULT_SETTINGS,
-    // Preserve account credentials & ExHentai toggle
     useExHentai: s.useExHentai,
     userName: s.userName,
     ipbMemberId: s.ipbMemberId,
@@ -174,14 +289,14 @@ export function resetPreferences(): void {
 }
 
 export function updateFilters(patch: Partial<SearchFilters>): void {
-  const next = { ...state.filters, ...patch }
+  const next = normalizeFilters({ ...state.filters, ...patch })
   state = { ...state, filters: next }
   nativeStorage.setJson('filters', next)
   emit()
 }
 
 export function resetFilters(): void {
-  state = { ...state, filters: { ...DEFAULT_SEARCH_FILTERS } }
+  state = { ...state, filters: { ...DEFAULT_SEARCH_FILTERS, languages: [] } }
   nativeStorage.setJson('filters', state.filters)
   emit()
 }
@@ -252,4 +367,192 @@ export function clearHistory(): void {
   nativeStorage.setJson('history', [])
   nativeStorage.setJson('readProgress', {})
   emit()
+}
+
+// Search History
+export function addSearchHistory(query: string): void {
+  const q = query.trim()
+  if (!q) return
+  const next = [q, ...state.searchHistory.filter((item) => item !== q)].slice(0, 30)
+  state = { ...state, searchHistory: next }
+  nativeStorage.setJson('searchHistory', next)
+  emit()
+}
+
+export function removeSearchHistory(query: string): void {
+  const next = state.searchHistory.filter((item) => item !== query)
+  state = { ...state, searchHistory: next }
+  nativeStorage.setJson('searchHistory', next)
+  emit()
+}
+
+export function clearSearchHistory(): void {
+  state = { ...state, searchHistory: [] }
+  nativeStorage.setJson('searchHistory', [])
+  emit()
+}
+
+// Quick Searches
+export function addQuickSearch(name: string, query: string, filters: SearchFilters): void {
+  const preset: QuickSearchPreset = {
+    id: `qs_${Date.now()}`,
+    name: name.trim() || query.trim() || 'Saved Search',
+    query: query.trim(),
+    filters: normalizeFilters(filters),
+  }
+  const next = [preset, ...state.quickSearches]
+  state = { ...state, quickSearches: next }
+  nativeStorage.setJson('quickSearches', next)
+  emit()
+}
+
+export function removeQuickSearch(id: string): void {
+  const next = state.quickSearches.filter((q) => q.id !== id)
+  state = { ...state, quickSearches: next }
+  nativeStorage.setJson('quickSearches', next)
+  emit()
+}
+
+// Local Block Rules
+export function addBlockRule(rule: Omit<LocalBlockRule, 'id'>): void {
+  if (!rule.pattern.trim()) return
+  const item: LocalBlockRule = {
+    id: `br_${Date.now()}`,
+    target: rule.target,
+    pattern: rule.pattern.trim(),
+    isRegex: rule.isRegex,
+    enabled: rule.enabled,
+  }
+  const next = [item, ...state.blockRules]
+  state = { ...state, blockRules: next }
+  nativeStorage.setJson('blockRules', next)
+  emit()
+}
+
+export function toggleBlockRule(id: string): void {
+  const next = state.blockRules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r))
+  state = { ...state, blockRules: next }
+  nativeStorage.setJson('blockRules', next)
+  emit()
+}
+
+export function removeBlockRule(id: string): void {
+  const next = state.blockRules.filter((r) => r.id !== id)
+  state = { ...state, blockRules: next }
+  nativeStorage.setJson('blockRules', next)
+  emit()
+}
+
+export function isGalleryBlocked(gallery: GallerySummary, rules: LocalBlockRule[]): boolean {
+  for (const rule of rules) {
+    if (!rule.enabled || !rule.pattern.trim()) continue
+    const haystacks: string[] = []
+    if (rule.target === 'title' || rule.target === 'any') haystacks.push(gallery.title)
+    if (rule.target === 'uploader' || rule.target === 'any') haystacks.push(gallery.uploader)
+    if (rule.target === 'tag' || rule.target === 'any') haystacks.push(...gallery.tags)
+
+    if (rule.isRegex) {
+      try {
+        const re = new RegExp(rule.pattern, 'i')
+        if (haystacks.some((h) => re.test(h))) return true
+      } catch {
+        // invalid regex -> fallback to substring
+        const needle = rule.pattern.toLowerCase()
+        if (haystacks.some((h) => h.toLowerCase().includes(needle))) return true
+      }
+    } else {
+      const needle = rule.pattern.toLowerCase()
+      if (haystacks.some((h) => h.toLowerCase().includes(needle))) return true
+    }
+  }
+  return false
+}
+
+// Favorite Categories & My Tags
+export function setFavoriteCategories(names: string[]): void {
+  if (names.length !== 10) return
+  state = { ...state, favoriteCategories: names }
+  nativeStorage.setJson('favoriteCategories', names)
+  emit()
+}
+
+export function setMyTags(tags: MyTagEntry[]): void {
+  state = { ...state, myTags: tags }
+  nativeStorage.setJson('myTags', tags)
+  emit()
+}
+
+export function getWatchedTagColor(tagFull: string, myTags: MyTagEntry[]): string | undefined {
+  const lower = tagFull.toLowerCase()
+  const found = myTags.find((t) => t.watched && t.tag.toLowerCase() === lower)
+  if (!found) return undefined
+  return found.color || '#34c759'
+}
+
+// Offline Downloads State
+export function upsertOfflineGallery(record: OfflineGalleryRecord): void {
+  const exists = state.offlineGalleries.some((g) => g.gid === record.gid)
+  const next = exists
+    ? state.offlineGalleries.map((g) => (g.gid === record.gid ? record : g))
+    : [record, ...state.offlineGalleries]
+  state = { ...state, offlineGalleries: next }
+  nativeStorage.setJson('offlineGalleries', next)
+  emit()
+}
+
+export function patchOfflineGallery(gid: number, patch: Partial<OfflineGalleryRecord>): void {
+  const next = state.offlineGalleries.map((g) => (g.gid === gid ? { ...g, ...patch } : g))
+  state = { ...state, offlineGalleries: next }
+  nativeStorage.setJson('offlineGalleries', next)
+  emit()
+}
+
+export function removeOfflineGallery(gid: number): void {
+  nativeOfflineFiles.deleteDirectory(String(gid))
+  const next = state.offlineGalleries.filter((g) => g.gid !== gid)
+  state = { ...state, offlineGalleries: next }
+  nativeStorage.setJson('offlineGalleries', next)
+  emit()
+}
+
+export function clearAllOfflineGalleries(): void {
+  nativeOfflineFiles.deleteDirectory('')
+  state = { ...state, offlineGalleries: [] }
+  nativeStorage.setJson('offlineGalleries', [])
+  emit()
+}
+
+export function getOfflineGallery(gid: number): OfflineGalleryRecord | undefined {
+  return state.offlineGalleries.find((g) => g.gid === gid)
+}
+
+export function offlineRecordToDetail(record: OfflineGalleryRecord): GalleryDetail {
+  const thumbnails = Array.from({ length: record.pageCount }, (_, idx) => {
+    const localPath = record.pagePaths[idx]
+    return {
+      index: idx,
+      pageUrl: `${record.url}?p=${idx}`,
+      thumbUrl: localPath ? `local://${localPath}` : record.coverUrl,
+    }
+  })
+  return {
+    gid: record.gid,
+    token: record.token,
+    url: record.url,
+    title: record.title,
+    japaneseTitle: record.japaneseTitle,
+    category: record.category,
+    coverUrl: record.localCoverPath ? `local://${record.localCoverPath}` : record.coverUrl,
+    uploader: record.uploader,
+    publishTime: record.publishTime,
+    pageCount: record.pageCount,
+    rating: record.rating,
+    fileSize: record.fileSize,
+    favoritedCount: '0',
+    tags: record.tags,
+    tagsByNamespace: record.tagsByNamespace,
+    comments: [],
+    thumbnails,
+    loadedThumbPages: 999,
+  }
 }

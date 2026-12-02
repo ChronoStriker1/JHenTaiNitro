@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigation, useRoute } from 'nitro-ui-navigation'
-import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
+import { LiquidGlassView } from 'nitro-ui-glass'
 import {
   TapGestureRecognizer,
   Text,
@@ -8,7 +8,14 @@ import {
   View,
 } from 'nitro-ui-renderer'
 import { AppScrollView, GlassButton, RemoteImage, TapBox, ThumbImage, useTheme } from '../components/ui'
-import { setKeepScreenAwake, useDuoMetrics } from '../services/duo'
+import { getOfflinePageLocalUri } from '../services/downloadManager'
+import {
+  saveImageToPhotos,
+  setKeepScreenAwake,
+  shareItem,
+  useDuoMetrics,
+  useReaderPinchZoom,
+} from '../services/duo'
 import {
   fetchGalleryDetail,
   resolveFullImageUrl,
@@ -96,11 +103,46 @@ export function ReaderScreen() {
   const [companionTab, setCompanionTab] = useState<'pages' | 'layout'>('pages')
   const [resolvedUrls, setResolvedUrls] = useState<Record<number, string>>({})
   const [loadingIndices, setLoadingIndices] = useState<Record<number, boolean>>({})
+  const [zoomScale, setZoomScale] = useState<number>(1)
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+  const [webtoonCount, setWebtoonCount] = useState<number>(Math.max(12, initialIndex + 10))
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const isBookMode = duo.isWideLandscape && store.settings.autoBookModeInLandscape && !duo.horizontalFold
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2600)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  const isWebtoonMode = store.settings.readerMode === 'webtoon' && !duo.horizontalFold
+  const isBookMode =
+    !isWebtoonMode &&
+    duo.isWideLandscape &&
+    store.settings.autoBookModeInLandscape &&
+    !duo.horizontalFold
   const isRtl = store.settings.readingOrder === 'rtl'
   const firstPageAlone = store.settings.firstPageAlone
   const totalPages = Math.max(detail.pageCount, detail.thumbnails.length)
+  const autoPageSec = store.settings.autoPageTurnSeconds || 0
+
+  // Native two-finger Pinch-to-Zoom observer
+  useReaderPinchZoom(!companionOpen && !duo.horizontalFold, (factor) => {
+    setZoomScale((prev) => {
+      const next = Math.max(1, Math.min(3.5, Math.round(prev * factor * 100) / 100))
+      return next < 1.06 ? 1 : next
+    })
+  })
+
+  // Reset zoom when changing pages
+  useEffect(() => {
+    if (zoomScale !== 1) setZoomScale(1)
+  }, [pageIndex])
 
   // Keep screen awake while reading if enabled in Settings
   useEffect(() => {
@@ -172,18 +214,35 @@ export function ReaderScreen() {
     return [...pair]
   }, [isBookMode, pageIndex, spreads, currentSpreadIndex])
 
-  // Resolve full-resolution URLs for active pages + configurable preload ahead count
+  // Resolve full-resolution URLs (offline-first!) for active pages + configurable preload ahead count
   useEffect(() => {
     const preload = Math.max(1, store.settings.preloadPageCount || 2)
     const targets = new Set<number>([...activePages, pageIndex - 1])
-    for (let offset = 1; offset <= preload; offset += 1) {
-      targets.add(pageIndex + offset)
+    if (isWebtoonMode) {
+      const end = Math.min(totalPages, webtoonCount)
+      for (let i = 0; i < end; i += 1) targets.add(i)
+    } else {
+      for (let offset = 1; offset <= preload; offset += 1) {
+        targets.add(pageIndex + offset)
+      }
     }
     for (const idx of targets) {
       if (idx < 0 || idx >= totalPages) continue
       if (resolvedUrls[idx] || loadingIndices[idx]) continue
+
+      // 1. Check offline local file first (zero network!)
+      const localUri = getOfflinePageLocalUri(detail.gid, idx)
+      if (localUri) {
+        setResolvedUrls((prev) => ({ ...prev, [idx]: localUri }))
+        continue
+      }
+
       const thumb = thumbByIndex.get(idx)
       if (!thumb) continue
+      if (thumb.thumbUrl.startsWith('local://')) {
+        setResolvedUrls((prev) => ({ ...prev, [idx]: thumb.thumbUrl }))
+        continue
+      }
 
       setLoadingIndices((prev) => ({ ...prev, [idx]: true }))
       resolveFullImageUrl(thumb.pageUrl, getCookieHeader())
@@ -195,7 +254,18 @@ export function ReaderScreen() {
           setLoadingIndices((prev) => ({ ...prev, [idx]: false }))
         })
     }
-  }, [activePages, pageIndex, totalPages, thumbByIndex, resolvedUrls, loadingIndices, store.settings.preloadPageCount])
+  }, [
+    activePages,
+    pageIndex,
+    totalPages,
+    thumbByIndex,
+    resolvedUrls,
+    loadingIndices,
+    store.settings.preloadPageCount,
+    isWebtoonMode,
+    webtoonCount,
+    detail.gid,
+  ])
 
   const goNext = useCallback(() => {
     if (isBookMode) {
@@ -215,25 +285,105 @@ export function ReaderScreen() {
     }
   }, [isBookMode, spreads, currentSpreadIndex, pageIndex])
 
-  const effectiveRtl = store.settings.invertTapZones ? !isRtl : isRtl
+  // Auto-Page Turning timer
+  useEffect(() => {
+    if (autoPageSec <= 0 || hudVisible || companionOpen || isWebtoonMode || zoomScale > 1.05) {
+      return
+    }
+    const timer = setInterval(() => {
+      goNext()
+    }, autoPageSec * 1000)
+    return () => clearInterval(timer)
+  }, [autoPageSec, hudVisible, companionOpen, isWebtoonMode, zoomScale, goNext])
+
+  const handleSaveCurrentPage = useCallback(async () => {
+    const url = resolvedUrls[pageIndex]
+    if (!url) {
+      showToast('Page is still loading...')
+      return
+    }
+    showToast('Saving to Photos...')
+    const result = await saveImageToPhotos(url, getCookieHeader())
+    showToast(result)
+  }, [resolvedUrls, pageIndex, showToast])
+
+  const handleShareCurrentPage = useCallback(() => {
+    const url = resolvedUrls[pageIndex] ?? thumbByIndex.get(pageIndex)?.pageUrl ?? detail.url
+    shareItem(url, url.startsWith('local://'))
+  }, [resolvedUrls, pageIndex, thumbByIndex, detail.url])
+
+  const handleReloadOriginal = useCallback(async () => {
+    const thumb = thumbByIndex.get(pageIndex)
+    if (!thumb) {
+      showToast('Page metadata unavailable.')
+      return
+    }
+    showToast('Loading original resolution...')
+    try {
+      const origUrl = await resolveFullImageUrl(thumb.pageUrl, getCookieHeader(), {
+        loadOriginal: true,
+        forceReload: true,
+      })
+      setResolvedUrls((prev) => ({ ...prev, [pageIndex]: origUrl }))
+      showToast('Reloaded original image.')
+    } catch (e) {
+      showToast(`Reload failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }, [thumbByIndex, pageIndex, showToast])
+
+  const cycleZoom = useCallback(() => {
+    setZoomScale((prev) => {
+      if (prev < 1.3) return 1.5
+      if (prev < 1.8) return 2
+      if (prev < 2.5) return 3
+      return 1
+    })
+  }, [])
+
+  const cycleAutoPageTurn = useCallback(() => {
+    const steps = [0, 3, 5, 8, 12]
+    const idx = steps.indexOf(autoPageSec)
+    const next = steps[(idx + 1) % steps.length]
+    updateSettings({ autoPageTurnSeconds: next })
+    showToast(next > 0 ? `Auto-page turn: every ${next}s` : 'Auto-page turn: Off')
+  }, [autoPageSec, showToast])
+
+  const tapPreset = store.settings.tapZonePreset || (store.settings.invertTapZones ? 'inverted' : 'standard')
+  const effectiveRtl = tapPreset === 'inverted' ? !isRtl : isRtl
 
   const onTapLeftZone = useCallback(() => {
     if (companionOpen) {
       setCompanionOpen(false)
       return
     }
+    if (tapPreset === 'leftHanded') {
+      goNext()
+      return
+    }
+    if (tapPreset === 'rightHanded') {
+      goPrev()
+      return
+    }
     if (effectiveRtl) goNext()
     else goPrev()
-  }, [companionOpen, effectiveRtl, goNext, goPrev])
+  }, [companionOpen, tapPreset, effectiveRtl, goNext, goPrev])
 
   const onTapRightZone = useCallback(() => {
     if (companionOpen) {
       setCompanionOpen(false)
       return
     }
+    if (tapPreset === 'leftHanded') {
+      goPrev()
+      return
+    }
+    if (tapPreset === 'rightHanded') {
+      goNext()
+      return
+    }
     if (effectiveRtl) goPrev()
     else goNext()
-  }, [companionOpen, effectiveRtl, goPrev, goNext])
+  }, [companionOpen, tapPreset, effectiveRtl, goPrev, goNext])
 
   const onTapCenterZone = useCallback(() => {
     if (companionOpen) {
@@ -243,6 +393,11 @@ export function ReaderScreen() {
     setHudVisible((v) => !v)
   }, [companionOpen])
 
+  const onDoubleTapZoom = useCallback(() => {
+    if (companionOpen) return
+    setZoomScale((prev) => (prev > 1.1 ? 1 : 2))
+  }, [companionOpen])
+
   const leftZoneGestures = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = onTapLeftZone
@@ -250,10 +405,13 @@ export function ReaderScreen() {
   }, [onTapLeftZone])
 
   const centerZoneGestures = useMemo(() => {
-    const g = new TapGestureRecognizer()
-    g.onTap = onTapCenterZone
-    return [g]
-  }, [onTapCenterZone])
+    const single = new TapGestureRecognizer()
+    single.onTap = onTapCenterZone
+    const dbl = new TapGestureRecognizer()
+    dbl.numberOfTapsRequired = 2
+    dbl.onTap = onDoubleTapZoom
+    return [dbl, single]
+  }, [onTapCenterZone, onDoubleTapZoom])
 
   const rightZoneGestures = useMemo(() => {
     const g = new TapGestureRecognizer()
@@ -387,22 +545,122 @@ export function ReaderScreen() {
   }
 
   const hudBg = 'rgba(14, 16, 22, 0.84)'
+  const isZoomed = zoomScale > 1.05
+  const webtoonWidth = Math.max(
+    240,
+    Math.round(duo.width * ((store.settings.readerWidthPercent || 100) / 100)),
+  )
+  const webtoonPageHeight = Math.round(webtoonWidth * 1.42)
+  const tapEdgeFlex = tapPreset === 'edgesOnly' ? 2 : 3
+  const tapCenterFlex = tapPreset === 'edgesOnly' ? 6 : 4
+
+  const renderMainStage = () => {
+    if (isWebtoonMode) {
+      const visibleCount = Math.min(totalPages, webtoonCount)
+      const indices = Array.from({ length: visibleCount }, (_, i) => i)
+      return (
+        <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+          <View
+            layout={{
+              alignItems: 'center',
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom + 48,
+              gap: store.settings.readerPageSpacing || 0,
+            }}
+          >
+            {indices.map((idx) => {
+              const url = resolvedUrls[idx]
+              return (
+                <TapBox
+                  key={idx}
+                  onTap={() => {
+                    setPageIndex(idx)
+                    setHudVisible((v) => !v)
+                  }}
+                  layout={{
+                    width: Math.round(webtoonWidth * zoomScale),
+                    height: Math.round(webtoonPageHeight * zoomScale),
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {url ? (
+                    <RemoteImage
+                      url={url}
+                      resizeMode="contain"
+                      decodeSize="original"
+                      layout={{
+                        width: Math.round(webtoonWidth * zoomScale),
+                        height: Math.round(webtoonPageHeight * zoomScale),
+                      }}
+                      style={{ background: '#050608' }}
+                    />
+                  ) : (
+                    <Text fontSize={13} color="#7d8594">
+                      {`Loading page ${idx + 1}...`}
+                    </Text>
+                  )}
+                </TapBox>
+              )
+            })}
+            {visibleCount < totalPages ? (
+              <View layout={{ paddingVertical: 18 }}>
+                <GlassButton
+                  label={`Load More Pages (${visibleCount}/${totalPages})`}
+                  active
+                  darkForce
+                  onTap={() => setWebtoonCount((c) => Math.min(totalPages, c + 12))}
+                />
+              </View>
+            ) : null}
+          </View>
+        </AppScrollView>
+      )
+    }
+
+    if (isZoomed) {
+      const zoomedW = Math.round(duo.width * zoomScale)
+      const zoomedH = Math.round(duo.height * zoomScale)
+      const zLeftW = Math.round(leftW * zoomScale)
+      const zRightW = Math.round(rightW * zoomScale)
+      return (
+        <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+          <View
+            layout={{ width: zoomedW, height: zoomedH, flexDirection: 'row' }}
+            gestureRecognizers={centerZoneGestures}
+          >
+            {isBookMode ? (
+              <>
+                {renderPageSlot(leftPageIdx, zLeftW, zoomedH, 'flex-end')}
+                {foldW > 0 ? <View layout={{ width: foldW }} style={{ background: '#000000' }} /> : null}
+                {renderPageSlot(rightPageIdx, zRightW, zoomedH, 'flex-start')}
+              </>
+            ) : (
+              renderPageSlot(pageIndex, zoomedW, zoomedH, 'center')
+            )}
+          </View>
+        </AppScrollView>
+      )
+    }
+
+    return isBookMode ? (
+      <View layout={{ flex: 1, flexDirection: 'row' }}>
+        {renderPageSlot(leftPageIdx, leftW, duo.height, 'flex-end')}
+        {foldW > 0 ? <View layout={{ width: foldW }} style={{ background: '#000000' }} /> : null}
+        {renderPageSlot(rightPageIdx, rightW, duo.height, 'flex-start')}
+      </View>
+    ) : (
+      renderPageSlot(pageIndex, duo.width, duo.height, 'center')
+    )
+  }
 
   return (
     <View layout={{ flex: 1, position: 'relative' }} style={{ background: '#050608' }}>
       {/* Main Image Surface */}
-      {isBookMode ? (
-        <View layout={{ flex: 1, flexDirection: 'row' }}>
-          {renderPageSlot(leftPageIdx, leftW, duo.height, 'flex-end')}
-          {foldW > 0 ? <View layout={{ width: foldW }} style={{ background: '#000000' }} /> : null}
-          {renderPageSlot(rightPageIdx, rightW, duo.height, 'flex-start')}
-        </View>
-      ) : (
-        renderPageSlot(pageIndex, duo.width, duo.height, 'center')
-      )}
+      {renderMainStage()}
 
-      {/* Three-column Tap Gesture Zones (Left / Center HUD / Right) */}
-      {!companionOpen ? (
+      {/* Three-column Tap Gesture Zones (disabled while zoomed or in webtoon scroll) */}
+      {!companionOpen && !isZoomed && !isWebtoonMode ? (
         <View
           layout={{
             position: 'absolute',
@@ -413,9 +671,50 @@ export function ReaderScreen() {
             flexDirection: 'row',
           }}
         >
-          <View layout={{ flex: 3 }} gestureRecognizers={leftZoneGestures} />
-          <View layout={{ flex: 4 }} gestureRecognizers={centerZoneGestures} />
-          <View layout={{ flex: 3 }} gestureRecognizers={rightZoneGestures} />
+          <View layout={{ flex: tapEdgeFlex }} gestureRecognizers={leftZoneGestures} />
+          <View layout={{ flex: tapCenterFlex }} gestureRecognizers={centerZoneGestures} />
+          <View layout={{ flex: tapEdgeFlex }} gestureRecognizers={rightZoneGestures} />
+        </View>
+      ) : null}
+
+      {/* Floating Reset Zoom pill when zoomed */}
+      {isZoomed ? (
+        <TapBox
+          onTap={() => setZoomScale(1)}
+          layout={{
+            position: 'absolute',
+            top: Math.max(14, insets.top + 8),
+            right: Math.max(14, insets.right + 10),
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+          }}
+          style={{ cornerRadius: 14, background: hudBg }}
+        >
+          <Text fontSize={12.5} fontWeight="bold" color="#ffffff">
+            {`${zoomScale.toFixed(1)}× · Reset`}
+          </Text>
+        </TapBox>
+      ) : null}
+
+      {/* Floating toast notification */}
+      {toastMsg ? (
+        <View
+          layout={{
+            position: 'absolute',
+            top: Math.max(66, insets.top + 60),
+            left: 24,
+            right: 24,
+            alignItems: 'center',
+          }}
+        >
+          <View
+            layout={{ paddingHorizontal: 14, paddingVertical: 8 }}
+            style={{ cornerRadius: 12, background: 'rgba(14, 16, 22, 0.92)' }}
+          >
+            <Text fontSize={12.5} fontWeight="semibold" color="#ffffff">
+              {toastMsg}
+            </Text>
+          </View>
         </View>
       ) : null}
 
@@ -432,7 +731,7 @@ export function ReaderScreen() {
           style={{ cornerRadius: 8, background: 'rgba(10, 12, 16, 0.72)' }}
         >
           <Text fontSize={11} fontWeight="semibold" color="#e5e9f2">
-            {pageLabel} · {isBookMode ? (isRtl ? 'Book RTL' : 'Book LTR') : 'Single'}
+            {`${pageLabel} · ${isWebtoonMode ? 'Webtoon' : isBookMode ? (isRtl ? 'Book RTL' : 'Book LTR') : 'Single'}${autoPageSec > 0 ? ` · Auto ${autoPageSec}s` : ''}`}
           </Text>
         </View>
       ) : null}
@@ -465,6 +764,56 @@ export function ReaderScreen() {
               </Text>
             </LiquidGlassView>
 
+            {/* Top-right smoked glass image tools capsule (Save, Share, Original, Zoom, Auto) */}
+            <LiquidGlassView
+              layout={{
+                position: 'absolute',
+                top: Math.max(14, insets.top + 8),
+                left: leftW + foldW + 12,
+                right: Math.max(14, insets.right + 10),
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-evenly',
+                paddingHorizontal: 8,
+                paddingVertical: 8,
+                gap: 5,
+              }}
+              style={{ cornerRadius: 18, background: hudBg }}
+            >
+              <HudPillButton
+                label={zoomScale > 1 ? `${zoomScale.toFixed(1)}×` : 'Zoom'}
+                active={zoomScale > 1}
+                accent={theme.accent}
+                accentFg={theme.accentFg}
+                onTap={cycleZoom}
+              />
+              <HudPillButton
+                label={autoPageSec > 0 ? `Auto ${autoPageSec}s` : 'Auto'}
+                active={autoPageSec > 0}
+                accent={theme.accent}
+                accentFg={theme.accentFg}
+                onTap={cycleAutoPageTurn}
+              />
+              <HudPillButton
+                label="Orig"
+                accent={theme.accent}
+                accentFg={theme.accentFg}
+                onTap={handleReloadOriginal}
+              />
+              <HudPillButton
+                label="Save"
+                accent={theme.accent}
+                accentFg={theme.accentFg}
+                onTap={handleSaveCurrentPage}
+              />
+              <HudPillButton
+                label="Share"
+                accent={theme.accent}
+                accentFg={theme.accentFg}
+                onTap={handleShareCurrentPage}
+              />
+            </LiquidGlassView>
+
             {/* Bottom-left smoked glass navigation capsule */}
             <LiquidGlassView
               layout={{
@@ -487,7 +836,7 @@ export function ReaderScreen() {
               <HudPillButton label="+10" accent={theme.accent} accentFg={theme.accentFg} onTap={() => setPageIndex(Math.min(totalPages - 1, pageIndex + 10))} />
             </LiquidGlassView>
 
-            {/* Bottom-right smoked glass quick switches capsule (strictly between fold and trailing edge) */}
+            {/* Bottom-right smoked glass quick switches capsule */}
             <LiquidGlassView
               layout={{
                 position: 'absolute',
@@ -499,13 +848,20 @@ export function ReaderScreen() {
                 justifyContent: 'space-evenly',
                 paddingHorizontal: 8,
                 paddingVertical: 8,
-                gap: 6,
+                gap: 5,
               }}
               style={{ cornerRadius: 18, background: hudBg }}
             >
+              <HudPillButton
+                label={isWebtoonMode ? 'Webtoon' : 'Paged'}
+                active={isWebtoonMode}
+                accent={theme.accent}
+                accentFg={theme.accentFg}
+                onTap={() => updateSettings({ readerMode: isWebtoonMode ? 'paged' : 'webtoon' })}
+              />
               {isBookMode ? (
                 <HudPillButton
-                  label="±1 Shift"
+                  label="±1"
                   active={firstPageAlone}
                   accent={theme.accent}
                   accentFg={theme.accentFg}
@@ -572,23 +928,48 @@ export function ReaderScreen() {
                 left: Math.max(12, insets.left + 8),
                 right: Math.max(12, insets.right + 8),
                 bottom: Math.max(16, insets.bottom + 8),
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
                 paddingHorizontal: 10,
                 paddingVertical: 8,
-                gap: 6,
+                gap: 8,
               }}
               style={{ cornerRadius: 18, background: hudBg }}
             >
-              <HudPillButton label="‹ Prev" accent={theme.accent} accentFg={theme.accentFg} onTap={goPrev} />
-              <HudPillButton
-                label={isRtl ? 'RTL' : 'LTR'}
-                accent={theme.accent}
-                accentFg={theme.accentFg}
-                onTap={() => updateSettings({ readingOrder: isRtl ? 'ltr' : 'rtl' })}
-              />
-              <HudPillButton label="Next ›" accent={theme.accent} accentFg={theme.accentFg} onTap={goNext} />
+              <View layout={{ flexDirection: 'row', justifyContent: 'space-evenly', gap: 5 }}>
+                <HudPillButton
+                  label={zoomScale > 1 ? `${zoomScale.toFixed(1)}×` : 'Zoom'}
+                  active={zoomScale > 1}
+                  accent={theme.accent}
+                  accentFg={theme.accentFg}
+                  onTap={cycleZoom}
+                />
+                <HudPillButton
+                  label={isWebtoonMode ? 'Webtoon' : 'Paged'}
+                  active={isWebtoonMode}
+                  accent={theme.accent}
+                  accentFg={theme.accentFg}
+                  onTap={() => updateSettings({ readerMode: isWebtoonMode ? 'paged' : 'webtoon' })}
+                />
+                <HudPillButton
+                  label={autoPageSec > 0 ? `${autoPageSec}s` : 'Auto'}
+                  active={autoPageSec > 0}
+                  accent={theme.accent}
+                  accentFg={theme.accentFg}
+                  onTap={cycleAutoPageTurn}
+                />
+                <HudPillButton label="Orig" accent={theme.accent} accentFg={theme.accentFg} onTap={handleReloadOriginal} />
+                <HudPillButton label="Save" accent={theme.accent} accentFg={theme.accentFg} onTap={handleSaveCurrentPage} />
+                <HudPillButton label="Share" accent={theme.accent} accentFg={theme.accentFg} onTap={handleShareCurrentPage} />
+              </View>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <HudPillButton label="‹ Prev" accent={theme.accent} accentFg={theme.accentFg} onTap={goPrev} />
+                <HudPillButton
+                  label={isRtl ? 'RTL' : 'LTR'}
+                  accent={theme.accent}
+                  accentFg={theme.accentFg}
+                  onTap={() => updateSettings({ readingOrder: isRtl ? 'ltr' : 'rtl' })}
+                />
+                <HudPillButton label="Next ›" accent={theme.accent} accentFg={theme.accentFg} onTap={goNext} />
+              </View>
             </LiquidGlassView>
           </>
         )

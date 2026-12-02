@@ -160,6 +160,106 @@ export function openExternalUrl(url: string): void {
   }
 }
 
+export async function authenticateUser(reason: string): Promise<boolean> {
+  try {
+    return await nativeDuo.authenticateUser(reason)
+  } catch {
+    return true
+  }
+}
+
+export function setPrivacyBlurEnabled(enabled: boolean): void {
+  try {
+    nativeDuo.setPrivacyBlurEnabled(enabled)
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveImageToPhotos(imageUrl: string, cookieHeader: string): Promise<string> {
+  try {
+    return await nativeDuo.saveImageToPhotos(imageUrl, cookieHeader)
+  } catch (e) {
+    return `Error: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
+
+export function shareItem(content: string, isLocalFile = false): void {
+  try {
+    nativeDuo.shareItem(content, isLocalFile)
+  } catch {
+    // ignore
+  }
+}
+
+export async function pickImageBase64(): Promise<string | undefined> {
+  try {
+    return await nativeDuo.pickImageBase64()
+  } catch {
+    return undefined
+  }
+}
+
+export const nativeOfflineFiles = {
+  async download(url: string, relativePath: string, cookieHeader: string): Promise<boolean> {
+    try {
+      return await nativeDuo.downloadFile(url, relativePath, cookieHeader)
+    } catch {
+      return false
+    }
+  },
+  exists(relativePath: string): boolean {
+    try {
+      return nativeDuo.localFileExists(relativePath)
+    } catch {
+      return false
+    }
+  },
+  async readBase64(relativePath: string): Promise<string | undefined> {
+    try {
+      return await nativeDuo.readLocalFileBase64(relativePath)
+    } catch {
+      return undefined
+    }
+  },
+  deleteDirectory(relativePath: string): void {
+    try {
+      nativeDuo.deleteLocalDirectory(relativePath)
+    } catch {
+      // ignore
+    }
+  },
+  totalSizeBytes(): number {
+    try {
+      return nativeDuo.getDownloadsSizeBytes()
+    } catch {
+      return 0
+    }
+  },
+}
+
+export function useReaderPinchZoom(enabled: boolean, onScaleFactor: (factor: number) => void): void {
+  const cbRef = useRef(onScaleFactor)
+  cbRef.current = onScaleFactor
+  useEffect(() => {
+    if (!enabled) return
+    try {
+      nativeDuo.startReaderPinchObserver((factor) => {
+        cbRef.current(factor)
+      })
+    } catch {
+      // ignore
+    }
+    return () => {
+      try {
+        nativeDuo.stopReaderPinchObserver()
+      } catch {
+        // ignore
+      }
+    }
+  }, [enabled])
+}
+
 export function useScrollNearBottom(enabled: boolean, onNearBottom: () => void): void {
   const cbRef = useRef(onNearBottom)
   cbRef.current = onNearBottom

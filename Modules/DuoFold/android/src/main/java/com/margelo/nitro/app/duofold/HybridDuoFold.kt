@@ -108,6 +108,32 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun openUrl(url: String) {}
 
+  override fun authenticateUser(reason: String): Promise<Boolean> = Promise.resolved(true)
+
+  override fun setPrivacyBlurEnabled(enabled: Boolean) {}
+
+  override fun saveImageToPhotos(imageUrl: String, cookieHeader: String): Promise<String> =
+    Promise.resolved("Not implemented on Android stub")
+
+  override fun shareItem(content: String, isLocalFile: Boolean) {}
+
+  override fun pickImageBase64(): Promise<String?> = Promise.resolved(null)
+
+  override fun downloadFile(url: String, relativePath: String, cookieHeader: String): Promise<Boolean> =
+    Promise.resolved(false)
+
+  override fun localFileExists(relativePath: String): Boolean = false
+
+  override fun readLocalFileBase64(relativePath: String): Promise<String?> = Promise.resolved(null)
+
+  override fun deleteLocalDirectory(relativePath: String) {}
+
+  override fun getDownloadsSizeBytes(): Double = 0.0
+
+  override fun startReaderPinchObserver(onScaleChange: Callback<(scale: Double) -> Unit>) {}
+
+  override fun stopReaderPinchObserver() {}
+
   companion object : HybridDuoFoldSpec.Companion {
     override fun constructor() = HybridDuoFold()
   }

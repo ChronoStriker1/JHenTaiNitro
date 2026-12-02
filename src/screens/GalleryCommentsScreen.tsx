@@ -1,14 +1,16 @@
-import { Fragment, useCallback, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react'
 import { useRoute } from 'nitro-ui-navigation'
-import { Text, useSafeAreaInsets, View } from 'nitro-ui-renderer'
+import { Text, TextInput, useSafeAreaInsets, View, type TextInputRef } from 'nitro-ui-renderer'
 import { AppScrollView, RemoteImage, TapBox, useTheme } from '../components/ui'
-import { openExternalUrl } from '../services/duo'
+import { dismissKeyboard, openExternalUrl } from '../services/duo'
 import {
   fetchGalleryDetail,
+  postGalleryComment,
+  voteGalleryComment,
   type GalleryComment,
   type GalleryDetail,
 } from '../services/ehApi'
-import { getCookieHeader, useAppStore } from '../services/store'
+import { getCookieHeader, hasLoggedIn, useAppStore } from '../services/store'
 
 function CommentsGroup({
   header,
@@ -59,11 +61,19 @@ export function GalleryCommentsScreen() {
   const route = useRoute<any>()
 
   const initialDetail: GalleryDetail = route.params.detail
+  const [detail, setDetail] = useState<GalleryDetail>(initialDetail)
   const [comments, setComments] = useState<GalleryComment[]>(initialDetail.comments ?? [])
   const [hasMore, setHasMore] = useState<boolean>(Boolean(initialDetail.hasMoreComments))
   const [loadedAll, setLoadedAll] = useState<boolean>(Boolean(store.settings.showAllComments))
   const [loading, setLoading] = useState<boolean>(false)
+  const [posting, setPosting] = useState<boolean>(false)
+  const [newComment, setNewComment] = useState<string>('')
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const commentInputRef = useRef<TextInputRef | null>(null)
+
+  const loggedIn = hasLoggedIn(store.settings)
+  const canVote = Boolean(loggedIn && detail.apiUid && detail.apiKey)
 
   const bg = dark ? '#000000' : '#f2f2f7'
   const card = dark ? '#1c1c1e' : '#ffffff'
@@ -88,6 +98,7 @@ export function GalleryCommentsScreen() {
           redirectToEhOnFallback: store.settings.redirectToEhOnFallback,
           cookieHeader: getCookieHeader(),
         })
+        setDetail(fresh)
         setComments(fresh.comments)
         setHasMore(Boolean(fresh.hasMoreComments) && !showAll)
         if (showAll) setLoadedAll(true)
@@ -104,6 +115,53 @@ export function GalleryCommentsScreen() {
       store.settings.redirectToEhOnFallback,
     ],
   )
+
+  const handlePostComment = async () => {
+    if (posting) return
+    dismissKeyboard()
+    setPosting(true)
+    setError(null)
+    setStatusMsg(null)
+    try {
+      const msg = await postGalleryComment({
+        galleryUrl: detail.url,
+        text: newComment,
+        cookieHeader: getCookieHeader(),
+      })
+      setNewComment('')
+      commentInputRef.current?.setText('')
+      setStatusMsg(msg)
+      await reloadComments(loadedAll)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPosting(false)
+    }
+  }
+
+  const handleVote = async (commentId: string, vote: 1 | -1) => {
+    if (!detail.apiUid || !detail.apiKey) return
+    setError(null)
+    try {
+      const res = await voteGalleryComment({
+        gid: detail.gid,
+        token: detail.token,
+        apiUid: detail.apiUid,
+        apiKey: detail.apiKey,
+        commentId,
+        vote,
+        useEx: store.settings.useExHentai,
+        cookieHeader: getCookieHeader(),
+      })
+      if (typeof res.score === 'number') {
+        const scoreStr = res.score > 0 ? `+${res.score}` : String(res.score)
+        setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, score: scoreStr } : c)))
+      }
+      setStatusMsg(vote > 0 ? 'Upvoted comment.' : 'Downvoted comment.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   const scoreColor = (c: GalleryComment) => {
     if (c.isUploader) return blue
@@ -132,20 +190,32 @@ export function GalleryCommentsScreen() {
               style={{ background: card, cornerRadius: 14 }}
             >
               <RemoteImage
-                url={initialDetail.coverUrl}
+                url={detail.coverUrl}
                 layout={{ width: 46, height: 64 }}
                 style={{ cornerRadius: 8 }}
                 resizeMode="cover"
               />
               <View layout={{ flex: 1, gap: 3 }}>
                 <Text fontSize={15} fontWeight="semibold" color={text} numberOfLines={2}>
-                  {initialDetail.title}
+                  {detail.title}
                 </Text>
                 <Text fontSize={12.5} color={sec}>
                   {`${comments.length} comment${comments.length === 1 ? '' : 's'}${hasMore && !loadedAll ? ' (more available)' : ''}`}
                 </Text>
               </View>
             </View>
+
+            {statusMsg ? (
+              <CommentsGroup
+                rows={[
+                  <View layout={{ padding: 14 }}>
+                    <Text fontSize={13.5} color={green}>
+                      {statusMsg}
+                    </Text>
+                  </View>,
+                ]}
+              />
+            ) : null}
 
             {error ? (
               <CommentsGroup
@@ -155,6 +225,39 @@ export function GalleryCommentsScreen() {
                     <Text fontSize={13.5} color={red}>
                       {error}
                     </Text>
+                  </View>,
+                ]}
+              />
+            ) : null}
+
+            {/* Post New Comment */}
+            {loggedIn ? (
+              <CommentsGroup
+                header="Post Comment"
+                footer="E-Hentai requires comments to be at least 10 characters long."
+                rows={[
+                  <View layout={{ padding: 14, gap: 10 }}>
+                    <View
+                      layout={{ minHeight: 56, paddingHorizontal: 10, paddingVertical: 6 }}
+                      style={{ background: pillBg, cornerRadius: 10 }}
+                    >
+                      <TextInput
+                        ref={commentInputRef as any}
+                        defaultValue={newComment}
+                        placeholder="Write a comment..."
+                        onTextChanged={(c) => setNewComment(c.text)}
+                        layout={{ flex: 1, height: 44 }}
+                      />
+                    </View>
+                    <TapBox
+                      onTap={handlePostComment}
+                      layout={{ minHeight: 38, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ cornerRadius: 10, background: blue }}
+                    >
+                      <Text fontSize={14.5} fontWeight="semibold" color="#ffffff">
+                        {posting ? 'Posting...' : 'Post Comment'}
+                      </Text>
+                    </TapBox>
                   </View>,
                 ]}
               />
@@ -209,13 +312,37 @@ export function GalleryCommentsScreen() {
                         ) : null}
                       </View>
                       {!c.isUploader ? (
-                        <View
-                          layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
-                          style={{ cornerRadius: 6, background: pillBg }}
-                        >
-                          <Text fontSize={11.5} fontWeight="semibold" color={scoreColor(c)}>
-                            {c.score}
-                          </Text>
+                        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          {canVote && /^\d+$/.test(c.id) ? (
+                            <>
+                              <TapBox
+                                onTap={() => handleVote(c.id, 1)}
+                                layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
+                                style={{ cornerRadius: 6, background: pillBg }}
+                              >
+                                <Text fontSize={11.5} fontWeight="bold" color={green}>
+                                  +
+                                </Text>
+                              </TapBox>
+                              <TapBox
+                                onTap={() => handleVote(c.id, -1)}
+                                layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
+                                style={{ cornerRadius: 6, background: pillBg }}
+                              >
+                                <Text fontSize={11.5} fontWeight="bold" color={red}>
+                                  −
+                                </Text>
+                              </TapBox>
+                            </>
+                          ) : null}
+                          <View
+                            layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
+                            style={{ cornerRadius: 6, background: pillBg }}
+                          >
+                            <Text fontSize={11.5} fontWeight="semibold" color={scoreColor(c)}>
+                              {c.score}
+                            </Text>
+                          </View>
                         </View>
                       ) : null}
                     </View>
@@ -259,7 +386,7 @@ export function GalleryCommentsScreen() {
                   </Text>
                 </TapBox>,
                 <TapBox
-                  onTap={() => openExternalUrl(`${initialDetail.url}#comments`)}
+                  onTap={() => openExternalUrl(`${detail.url}#comments`)}
                   layout={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}
                 >
                   <Text fontSize={15} color={blue}>

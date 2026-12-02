@@ -7,25 +7,51 @@ import {
   View,
   type TextInputRef,
 } from 'nitro-ui-renderer'
-import { AppScrollView, GalleryCoverCard, GalleryListRow, GlassButton, TapBox, useTheme } from '../components/ui'
-import { dismissKeyboard, useDuoMetrics, useScrollNearBottom } from '../services/duo'
+import {
+  AppScrollView,
+  GalleryCoverCard,
+  GalleryListRow,
+  GlassButton,
+  TapBox,
+  useTheme,
+} from '../components/ui'
+import {
+  dismissKeyboard,
+  pickImageBase64,
+  useDuoMetrics,
+  useScrollNearBottom,
+} from '../services/duo'
 import {
   countActiveFilters,
+  fetchFavoriteCategories,
   fetchFeed,
+  searchByImageBase64,
+  suggestTags,
   type FeedSource,
   type GallerySummary,
+  type RanklistType,
   type SearchFilters,
 } from '../services/ehApi'
 import {
+  addQuickSearch,
+  addSearchHistory,
+  clearSearchHistory,
   getCookieHeader,
+  getWatchedTagColor,
   hasLoggedIn,
+  isGalleryBlocked,
+  removeQuickSearch,
+  removeSearchHistory,
   resetFilters,
+  setFavoriteCategories,
+  updateFilters,
   useAppStore,
 } from '../services/store'
 
 const BASE_SOURCES: { key: FeedSource; label: string }[] = [
   { key: 'popular', label: 'Popular' },
   { key: 'latest', label: 'Latest' },
+  { key: 'ranklist', label: 'Ranklist' },
   { key: 'manga', label: 'Manga' },
   { key: 'doujinshi', label: 'Doujinshi' },
   { key: 'artistcg', label: 'Artist CG' },
@@ -34,6 +60,22 @@ const BASE_SOURCES: { key: FeedSource; label: string }[] = [
 const AUTH_SOURCES: { key: FeedSource; label: string }[] = [
   { key: 'watched', label: 'Watched' },
   { key: 'favorites', label: 'Favorites' },
+]
+
+const RANKLIST_OPTIONS: { key: RanklistType; label: string }[] = [
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'month', label: 'Past Month' },
+  { key: 'year', label: 'Past Year' },
+  { key: 'all', label: 'All-Time' },
+]
+
+const JUMP_PRESETS: { value: string; label: string }[] = [
+  { value: '', label: 'Latest' },
+  { value: '1d', label: '-1 Day' },
+  { value: '1w', label: '-1 Week' },
+  { value: '1m', label: '-1 Month' },
+  { value: '6m', label: '-6 Months' },
+  { value: '1y', label: '-1 Year' },
 ]
 
 export function BrowseScreen() {
@@ -46,14 +88,22 @@ export function BrowseScreen() {
 
   const initialSearch: string = route.params?.search ?? ''
   const [source, setSource] = useState<FeedSource>(store.settings.defaultFeed || 'popular')
+  const [ranklistType, setRanklistType] = useState<RanklistType>('yesterday')
+  const [favcat, setFavcat] = useState<number | undefined>(undefined)
+  const [jumpDate, setJumpDate] = useState<string>('')
   const [searchText, setSearchText] = useState(initialSearch)
   const [committedSearch, setCommittedSearch] = useState(initialSearch)
+  const [imageSearchLabel, setImageSearchLabel] = useState<string | null>(null)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [quickName, setQuickName] = useState('')
+  const [customJump, setCustomJump] = useState('')
   const [galleries, setGalleries] = useState<GallerySummary[]>([])
   const [nextGid, setNextGid] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const searchInputRef = useRef<TextInputRef | null>(null)
+  const quickNameRef = useRef<TextInputRef | null>(null)
   const requestIdRef = useRef(0)
 
   const activeFilterCount = countActiveFilters(store.filters)
@@ -61,17 +111,49 @@ export function BrowseScreen() {
   const visibleSources = loggedIn ? [...BASE_SOURCES, ...AUTH_SOURCES] : BASE_SOURCES
   const filtersSignature = JSON.stringify(store.filters)
 
+  const extraAutocompleteTags = useMemo(
+    () => [...store.myTags.map((t) => t.tag), ...store.searchHistory],
+    [store.myTags, store.searchHistory],
+  )
+  const tagSuggestions = useMemo(
+    () => suggestTags(searchText, extraAutocompleteTags),
+    [searchText, extraAutocompleteTags],
+  )
+
+  // Refresh E-Hentai favorite category labels when switching to Favorites
+  useEffect(() => {
+    if (source === 'favorites' && loggedIn) {
+      fetchFavoriteCategories(store.settings.useExHentai, getCookieHeader())
+        .then((cats) => setFavoriteCategories(cats))
+        .catch(() => {})
+    }
+  }, [source, loggedIn, store.settings.useExHentai])
+
   const loadFeed = useCallback(
-    async (opts: { reset: boolean; next?: string; src?: FeedSource; query?: string; filters?: SearchFilters }) => {
+    async (opts: {
+      reset: boolean
+      next?: string
+      src?: FeedSource
+      query?: string
+      filters?: SearchFilters
+      rank?: RanklistType
+      fav?: number
+      jump?: string
+    }) => {
       const reqId = ++requestIdRef.current
       const targetSource = opts.src ?? source
       const targetQuery = opts.query ?? committedSearch
       const targetFilters = opts.filters ?? store.filters
+      const targetRank = opts.rank ?? ranklistType
+      const targetFav = opts.fav !== undefined ? opts.fav : favcat
+      const targetJump = opts.jump !== undefined ? opts.jump : jumpDate
+
       if (opts.reset) {
         setLoading(true)
         setLoadingMore(false)
         setNextGid(undefined)
         setError(null)
+        setImageSearchLabel(null)
       } else {
         setLoadingMore(true)
       }
@@ -81,6 +163,9 @@ export function BrowseScreen() {
           search: targetQuery,
           filters: targetFilters,
           nextGid: opts.reset ? undefined : opts.next,
+          ranklistType: targetRank,
+          favcat: targetFav,
+          jumpDate: targetJump || undefined,
           useEx: store.settings.useExHentai,
           cookieHeader: getCookieHeader(),
         })
@@ -101,15 +186,34 @@ export function BrowseScreen() {
         }
       }
     },
-    [source, committedSearch, filtersSignature, store.settings.useExHentai],
+    [
+      source,
+      committedSearch,
+      filtersSignature,
+      ranklistType,
+      favcat,
+      jumpDate,
+      store.settings.useExHentai,
+    ],
   )
 
   useEffect(() => {
-    loadFeed({ reset: true, src: source, query: committedSearch, filters: store.filters })
+    loadFeed({
+      reset: true,
+      src: source,
+      query: committedSearch,
+      filters: store.filters,
+      rank: ranklistType,
+      fav: favcat,
+      jump: jumpDate,
+    })
   }, [
     source,
     committedSearch,
     filtersSignature,
+    ranklistType,
+    favcat,
+    jumpDate,
     store.settings.useExHentai,
     store.settings.ipbMemberId,
     store.settings.ipbPassHash,
@@ -123,17 +227,63 @@ export function BrowseScreen() {
     [navigation],
   )
 
-  // Auto-load next page when scrolling near bottom (no manual button tap needed)
+  // Apply local block rules
+  const { visibleGalleries, blockedCount } = useMemo(() => {
+    if (store.blockRules.length === 0) {
+      return { visibleGalleries: galleries, blockedCount: 0 }
+    }
+    const kept: GallerySummary[] = []
+    let hidden = 0
+    for (const g of galleries) {
+      if (isGalleryBlocked(g, store.blockRules)) {
+        hidden += 1
+      } else {
+        kept.push(g)
+      }
+    }
+    return { visibleGalleries: kept, blockedCount: hidden }
+  }, [galleries, store.blockRules])
+
+  const offlineGidSet = useMemo(
+    () =>
+      new Set(
+        store.offlineGalleries
+          .filter((g) => g.status === 'completed')
+          .map((g) => g.gid),
+      ),
+    [store.offlineGalleries],
+  )
+
+  const findWatchedColor = useCallback(
+    (g: GallerySummary): string | undefined => {
+      if (store.myTags.length === 0 || g.tags.length === 0) return undefined
+      for (const tag of g.tags) {
+        const c = getWatchedTagColor(tag, store.myTags)
+        if (c) return c
+      }
+      return undefined
+    },
+    [store.myTags],
+  )
+
+  // Auto-load next page when scrolling near bottom
   useScrollNearBottom(
-    Boolean(store.settings.autoLoadMore && nextGid && !loading && !loadingMore && galleries.length > 0),
+    Boolean(
+      store.settings.autoLoadMore &&
+        !imageSearchLabel &&
+        nextGid &&
+        !loading &&
+        !loadingMore &&
+        galleries.length > 0,
+    ),
     () => {
-      if (nextGid && !loading && !loadingMore) {
+      if (nextGid && !loading && !loadingMore && !imageSearchLabel) {
         loadFeed({ reset: false, next: nextGid })
       }
     },
   )
 
-  // Compute fold-aware grid metrics: Auto = 4 columns (2+2 around fold) on inner landscape, 2 columns on outer/portrait
+  // Compute fold-aware grid metrics
   const usableWidth = Math.max(280, duo.width - insets.left - insets.right)
   const autoFourCol = duo.isWideLandscape && usableWidth >= 600
   const cols = store.settings.gridColumns > 0 ? store.settings.gridColumns : autoFourCol ? 4 : 2
@@ -153,17 +303,72 @@ export function BrowseScreen() {
 
   const rows = useMemo(() => {
     const out: GallerySummary[][] = []
-    for (let i = 0; i < galleries.length; i += cols) {
-      out.push(galleries.slice(i, i + cols))
+    for (let i = 0; i < visibleGalleries.length; i += cols) {
+      out.push(visibleGalleries.slice(i, i + cols))
     }
     return out
-  }, [galleries, cols])
+  }, [visibleGalleries, cols])
 
-  const handleSearchSubmit = useCallback(() => {
+  const submitQuery = useCallback((q: string) => {
+    const trimmed = q.trim()
     searchInputRef.current?.blur()
     dismissKeyboard()
-    setCommittedSearch(searchText.trim())
-  }, [searchText])
+    if (trimmed) {
+      addSearchHistory(trimmed)
+    }
+    setSearchText(trimmed)
+    searchInputRef.current?.setText(trimmed)
+    setCommittedSearch(trimmed)
+    setToolsOpen(false)
+  }, [])
+
+  const applyTagSuggestion = useCallback(
+    (tag: string) => {
+      const parts = searchText.trimEnd().split(/\s+/)
+      const formatted = tag.includes(' ') && !tag.endsWith(':')
+        ? (() => {
+            const colon = tag.indexOf(':')
+            if (colon > 0) return `${tag.slice(0, colon)}:"${tag.slice(colon + 1)}$"`
+            return `"${tag}"`
+          })()
+        : tag
+      parts[parts.length - 1] = formatted
+      const nextText = parts.join(' ') + (tag.endsWith(':') ? '' : ' ')
+      setSearchText(nextText)
+      searchInputRef.current?.setText(nextText)
+    },
+    [searchText],
+  )
+
+  const handleImageSearch = useCallback(async () => {
+    dismissKeyboard()
+    setToolsOpen(false)
+    const base64 = await pickImageBase64()
+    if (!base64) return
+    const reqId = ++requestIdRef.current
+    setLoading(true)
+    setError(null)
+    setNextGid(undefined)
+    setImageSearchLabel('Visual Image Search Results')
+    try {
+      const res = await searchByImageBase64({
+        base64Jpeg: base64,
+        similar: true,
+        coversOnly: false,
+        expunged: store.filters.onlySearchExpunged,
+        useEx: store.settings.useExHentai,
+        cookieHeader: getCookieHeader(),
+      })
+      if (reqId !== requestIdRef.current) return
+      setGalleries(res.galleries)
+      setNextGid(res.nextGid)
+    } catch (e) {
+      if (reqId !== requestIdRef.current) return
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (reqId === requestIdRef.current) setLoading(false)
+    }
+  }, [store.filters.onlySearchExpunged, store.settings.useExHentai])
 
   return (
     <View
@@ -174,10 +379,7 @@ export function BrowseScreen() {
       }}
       style={{ background: theme.bg }}
     >
-      <AppScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        layout={{ flex: 1 }}
-      >
+      <AppScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
         <View
           layout={{
             paddingHorizontal: horizontalPad,
@@ -186,8 +388,8 @@ export function BrowseScreen() {
             gap: 12,
           }}
         >
-          {/* Search bar + Filters button */}
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {/* Search bar + Filters + Tools */}
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View
               layout={{ flex: 1, height: 40, justifyContent: 'center', paddingHorizontal: 12 }}
               style={{
@@ -205,6 +407,15 @@ export function BrowseScreen() {
               />
             </View>
             <GlassButton
+              label={toolsOpen ? 'Tools ▲' : 'Tools'}
+              active={toolsOpen || Boolean(jumpDate)}
+              onTap={() => {
+                dismissKeyboard()
+                setToolsOpen((v) => !v)
+              }}
+              layout={{ height: 40 }}
+            />
+            <GlassButton
               label={activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}
               active={activeFilterCount > 0}
               onTap={() => {
@@ -213,13 +424,14 @@ export function BrowseScreen() {
               }}
               layout={{ height: 40 }}
             />
-            <GlassButton label="Go" active onTap={handleSearchSubmit} layout={{ height: 40 }} />
-            {committedSearch ? (
+            <GlassButton label="Go" active onTap={() => submitQuery(searchText)} layout={{ height: 40 }} />
+            {committedSearch || imageSearchLabel ? (
               <GlassButton
                 label="Clear"
                 onTap={() => {
                   setSearchText('')
                   setCommittedSearch('')
+                  setImageSearchLabel(null)
                   searchInputRef.current?.setText('')
                 }}
                 layout={{ height: 40 }}
@@ -227,8 +439,211 @@ export function BrowseScreen() {
             ) : null}
           </View>
 
-          {/* Compact active-filter indicator bar */}
-          {activeFilterCount > 0 ? (
+          {/* Tag Autocomplete suggestions */}
+          {tagSuggestions.length > 0 && searchText.trim() !== committedSearch ? (
+            <View
+              layout={{ padding: 10, gap: 6 }}
+              style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
+            >
+              <Text fontSize={11} fontWeight="semibold" color={theme.textMuted}>
+                TAG SUGGESTIONS
+              </Text>
+              <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {tagSuggestions.map((tag) => (
+                  <TapBox
+                    key={tag}
+                    onTap={() => applyTagSuggestion(tag)}
+                    layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
+                    style={{ cornerRadius: 8, background: theme.surfaceAlt }}
+                  >
+                    <Text fontSize={12} fontWeight="medium" color={theme.accent}>
+                      {tag}
+                    </Text>
+                  </TapBox>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Search Tools Drawer: Quick Searches, Search History, Image Search, Jump to Date */}
+          {toolsOpen ? (
+            <View
+              layout={{ padding: 14, gap: 14 }}
+              style={{ background: theme.surface, cornerRadius: 14, borderColor: theme.border }}
+            >
+              {/* Image Search + Save Quick Search */}
+              <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <GlassButton
+                  label="Search by Image (Photos)"
+                  active
+                  onTap={handleImageSearch}
+                  layout={{ height: 36 }}
+                />
+                <TapBox
+                  onTap={() => {
+                    const label = quickName.trim() || searchText.trim() || committedSearch || 'Quick Search'
+                    addQuickSearch(label, searchText.trim() || committedSearch, store.filters)
+                    setQuickName('')
+                    quickNameRef.current?.setText('')
+                  }}
+                  layout={{ paddingHorizontal: 12, height: 36, justifyContent: 'center' }}
+                  style={{ cornerRadius: 12, background: theme.surfaceAlt }}
+                >
+                  <Text fontSize={12.5} fontWeight="semibold" color={theme.accent}>
+                    + Save Quick Search
+                  </Text>
+                </TapBox>
+              </View>
+
+              {/* Quick Search Presets */}
+              <View layout={{ gap: 6 }}>
+                <Text fontSize={11.5} fontWeight="semibold" color={theme.textMuted}>
+                  QUICK SEARCH PRESETS
+                </Text>
+                <View layout={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  <View
+                    layout={{ flex: 1, height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
+                    style={{ background: theme.surfaceAlt, cornerRadius: 8 }}
+                  >
+                    <TextInput
+                      ref={quickNameRef as any}
+                      defaultValue={quickName}
+                      placeholder="Preset label (optional)..."
+                      onTextChanged={(c) => setQuickName(c.text)}
+                      layout={{ flex: 1, height: 32 }}
+                    />
+                  </View>
+                </View>
+                {store.quickSearches.length === 0 ? (
+                  <Text fontSize={12} color={theme.textMuted}>
+                    No saved presets yet. Set a query or filters and tap + Save Quick Search.
+                  </Text>
+                ) : (
+                  <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {store.quickSearches.map((qs) => (
+                      <View
+                        key={qs.id}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 10, paddingRight: 6, paddingVertical: 5 }}
+                        style={{ cornerRadius: 10, background: theme.surfaceAlt }}
+                      >
+                        <TapBox
+                          onTap={() => {
+                            updateFilters(qs.filters)
+                            submitQuery(qs.query)
+                          }}
+                        >
+                          <Text fontSize={12.5} fontWeight="semibold" color={theme.text}>
+                            {qs.name}
+                          </Text>
+                        </TapBox>
+                        <TapBox onTap={() => removeQuickSearch(qs.id)} layout={{ paddingHorizontal: 4 }}>
+                          <Text fontSize={12} color={theme.textMuted}>
+                            ✕
+                          </Text>
+                        </TapBox>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+
+              {/* Recent Search History */}
+              {store.searchHistory.length > 0 ? (
+                <View layout={{ gap: 6 }}>
+                  <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text fontSize={11.5} fontWeight="semibold" color={theme.textMuted}>
+                      RECENT SEARCHES
+                    </Text>
+                    <TapBox onTap={clearSearchHistory}>
+                      <Text fontSize={11.5} color="#ff453a">
+                        Clear All
+                      </Text>
+                    </TapBox>
+                  </View>
+                  <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {store.searchHistory.slice(0, 12).map((q) => (
+                      <View
+                        key={q}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 10, paddingRight: 6, paddingVertical: 5 }}
+                        style={{ cornerRadius: 10, background: theme.surfaceAlt }}
+                      >
+                        <TapBox onTap={() => submitQuery(q)}>
+                          <Text fontSize={12} color={theme.text}>
+                            {q}
+                          </Text>
+                        </TapBox>
+                        <TapBox onTap={() => removeSearchHistory(q)} layout={{ paddingHorizontal: 4 }}>
+                          <Text fontSize={11} color={theme.textMuted}>
+                            ✕
+                          </Text>
+                        </TapBox>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Jump to Date */}
+              <View layout={{ gap: 6 }}>
+                <Text fontSize={11.5} fontWeight="semibold" color={theme.textMuted}>
+                  JUMP TO DATE (ON INDEX / SEARCH / FAVORITES)
+                </Text>
+                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {JUMP_PRESETS.map((jp) => (
+                    <TapBox
+                      key={jp.label}
+                      onTap={() => {
+                        if (source === 'popular' && jp.value) setSource('latest')
+                        setJumpDate(jp.value)
+                        setToolsOpen(false)
+                      }}
+                      layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                      style={{
+                        cornerRadius: 8,
+                        background: jumpDate === jp.value ? theme.accent : theme.surfaceAlt,
+                      }}
+                    >
+                      <Text
+                        fontSize={12}
+                        fontWeight="semibold"
+                        color={jumpDate === jp.value ? theme.accentFg : theme.text}
+                      >
+                        {jp.label}
+                      </Text>
+                    </TapBox>
+                  ))}
+                </View>
+                <View layout={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  <View
+                    layout={{ flex: 1, height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
+                    style={{ background: theme.surfaceAlt, cornerRadius: 8 }}
+                  >
+                    <TextInput
+                      defaultValue={customJump}
+                      placeholder="YYYY-MM-DD (e.g. 2024-06-01)"
+                      onTextChanged={(c) => setCustomJump(c.text)}
+                      layout={{ flex: 1, height: 32 }}
+                    />
+                  </View>
+                  <GlassButton
+                    label="Jump"
+                    onTap={() => {
+                      dismissKeyboard()
+                      if (customJump.trim()) {
+                        if (source === 'popular') setSource('latest')
+                        setJumpDate(customJump.trim())
+                        setToolsOpen(false)
+                      }
+                    }}
+                    layout={{ height: 34 }}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Compact active-filter / jump / block indicator bar */}
+          {activeFilterCount > 0 || jumpDate || blockedCount > 0 ? (
             <View
               layout={{
                 flexDirection: 'row',
@@ -241,69 +656,153 @@ export function BrowseScreen() {
               style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
             >
               <Text fontSize={12.5} color={theme.textMuted} layout={{ flex: 1 }} numberOfLines={1}>
-                {store.filters.languages.length > 0
-                  ? `Filters active · Languages: ${store.filters.languages.join(', ')}`
-                  : `${activeFilterCount} active filter${activeFilterCount > 1 ? 's' : ''} applied`}
+                {[
+                  store.filters.languages.length > 0
+                    ? `Languages: ${store.filters.languages.join(', ')}`
+                    : activeFilterCount > 0
+                      ? `${activeFilterCount} filter${activeFilterCount > 1 ? 's' : ''}`
+                      : '',
+                  jumpDate ? `Jump: ${jumpDate}` : '',
+                  blockedCount > 0 ? `${blockedCount} blocked` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </Text>
-              <TapBox
-                onTap={resetFilters}
-                layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
-                style={{ cornerRadius: 8, background: theme.surfaceAlt }}
-              >
-                <Text fontSize={12} fontWeight="semibold" color={theme.accent}>
-                  Reset
-                </Text>
-              </TapBox>
+              {activeFilterCount > 0 || jumpDate ? (
+                <TapBox
+                  onTap={() => {
+                    resetFilters()
+                    setJumpDate('')
+                  }}
+                  layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
+                  style={{ cornerRadius: 8, background: theme.surfaceAlt }}
+                >
+                  <Text fontSize={12} fontWeight="semibold" color={theme.accent}>
+                    Reset
+                  </Text>
+                </TapBox>
+              ) : null}
             </View>
           ) : null}
 
           {/* Source filter chips */}
-          {!committedSearch ? (
-            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {visibleSources.map((s) => (
-                <TapBox
-                  key={s.key}
-                  onTap={() => setSource(s.key)}
-                  layout={{ paddingHorizontal: 12, paddingVertical: 6 }}
-                  style={{
-                    cornerRadius: 16,
-                    background: source === s.key ? theme.accent : theme.surface,
-                    borderColor: source === s.key ? theme.accent : theme.border,
-                  }}
-                >
-                  <Text
-                    fontSize={12.5}
-                    fontWeight="semibold"
-                    color={source === s.key ? theme.accentFg : theme.text}
+          {!committedSearch && !imageSearchLabel ? (
+            <View layout={{ gap: 8 }}>
+              <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {visibleSources.map((s) => (
+                  <TapBox
+                    key={s.key}
+                    onTap={() => {
+                      setSource(s.key)
+                      if (s.key !== 'favorites') setFavcat(undefined)
+                    }}
+                    layout={{ paddingHorizontal: 12, paddingVertical: 6 }}
+                    style={{
+                      cornerRadius: 16,
+                      background: source === s.key ? theme.accent : theme.surface,
+                      borderColor: source === s.key ? theme.accent : theme.border,
+                    }}
                   >
-                    {s.label}
+                    <Text
+                      fontSize={12.5}
+                      fontWeight="semibold"
+                      color={source === s.key ? theme.accentFg : theme.text}
+                    >
+                      {s.label}
+                    </Text>
+                  </TapBox>
+                ))}
+                <TapBox
+                  onTap={() => loadFeed({ reset: true })}
+                  layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                  style={{ cornerRadius: 16, background: theme.surfaceAlt }}
+                >
+                  <Text fontSize={12.5} fontWeight="medium" color={theme.textMuted}>
+                    Refresh
                   </Text>
                 </TapBox>
-              ))}
-              <TapBox
-                onTap={() => loadFeed({ reset: true })}
-                layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
-                style={{ cornerRadius: 16, background: theme.surfaceAlt }}
-              >
-                <Text fontSize={12.5} fontWeight="medium" color={theme.textMuted}>
-                  Refresh
-                </Text>
-              </TapBox>
+              </View>
+
+              {/* Ranklist period selector */}
+              {source === 'ranklist' ? (
+                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {RANKLIST_OPTIONS.map((r) => (
+                    <TapBox
+                      key={r.key}
+                      onTap={() => setRanklistType(r.key)}
+                      layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
+                      style={{
+                        cornerRadius: 10,
+                        background: ranklistType === r.key ? theme.accent : theme.surfaceAlt,
+                      }}
+                    >
+                      <Text
+                        fontSize={12}
+                        fontWeight="semibold"
+                        color={ranklistType === r.key ? theme.accentFg : theme.textMuted}
+                      >
+                        {r.label}
+                      </Text>
+                    </TapBox>
+                  ))}
+                </View>
+              ) : null}
+
+              {/* E-Hentai Favorite Category (0-9) selector */}
+              {source === 'favorites' ? (
+                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <TapBox
+                    onTap={() => setFavcat(undefined)}
+                    layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
+                    style={{
+                      cornerRadius: 10,
+                      background: favcat === undefined ? theme.accent : theme.surfaceAlt,
+                    }}
+                  >
+                    <Text
+                      fontSize={11.5}
+                      fontWeight="semibold"
+                      color={favcat === undefined ? theme.accentFg : theme.textMuted}
+                    >
+                      All Categories
+                    </Text>
+                  </TapBox>
+                  {store.favoriteCategories.map((name, idx) => (
+                    <TapBox
+                      key={idx}
+                      onTap={() => setFavcat(idx)}
+                      layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
+                      style={{
+                        cornerRadius: 10,
+                        background: favcat === idx ? theme.accent : theme.surfaceAlt,
+                      }}
+                    >
+                      <Text
+                        fontSize={11.5}
+                        fontWeight="semibold"
+                        color={favcat === idx ? theme.accentFg : theme.textMuted}
+                      >
+                        {`${idx}: ${name}`}
+                      </Text>
+                    </TapBox>
+                  ))}
+                </View>
+              ) : null}
             </View>
           ) : (
             <Text fontSize={13} fontWeight="semibold" color={theme.textMuted}>
-              Results for “{committedSearch}”
+              {imageSearchLabel ? imageSearchLabel : `Results for “${committedSearch}”`}
             </Text>
           )}
 
           {/* Status states */}
-          {loading && galleries.length === 0 ? (
+          {loading && visibleGalleries.length === 0 ? (
             <View layout={{ paddingVertical: 60, alignItems: 'center' }}>
               <Text fontSize={14} color={theme.textMuted}>
-                Loading galleries from {store.settings.useExHentai ? 'ExHentai' : 'E-Hentai'}...
+                {`Loading galleries from ${store.settings.useExHentai ? 'ExHentai' : 'E-Hentai'}...`}
               </Text>
             </View>
-          ) : error && galleries.length === 0 ? (
+          ) : error && visibleGalleries.length === 0 ? (
             <View
               layout={{ padding: 20, gap: 10, alignItems: 'center' }}
               style={{ background: theme.surface, cornerRadius: 14 }}
@@ -316,7 +815,7 @@ export function BrowseScreen() {
               </Text>
               <GlassButton label="Retry" active onTap={() => loadFeed({ reset: true })} />
             </View>
-          ) : !loading && galleries.length === 0 ? (
+          ) : !loading && visibleGalleries.length === 0 ? (
             <View
               layout={{ padding: 24, gap: 10, alignItems: 'center' }}
               style={{ background: theme.surface, cornerRadius: 14 }}
@@ -324,8 +823,15 @@ export function BrowseScreen() {
               <Text fontSize={14} fontWeight="semibold" color={theme.text}>
                 No galleries matched your filters
               </Text>
-              {activeFilterCount > 0 ? (
-                <GlassButton label="Reset Filters" active onTap={resetFilters} />
+              {activeFilterCount > 0 || jumpDate ? (
+                <GlassButton
+                  label="Reset Filters"
+                  active
+                  onTap={() => {
+                    resetFilters()
+                    setJumpDate('')
+                  }}
+                />
               ) : null}
             </View>
           ) : null}
@@ -344,6 +850,8 @@ export function BrowseScreen() {
                           gallery={gallery}
                           width={cardWidth}
                           progressPage={store.readProgress[String(gallery.gid)]}
+                          watchedColor={findWatchedColor(gallery)}
+                          isOffline={offlineGidSet.has(gallery.gid)}
                           onPress={() => openDetails(gallery)}
                         />
                       </View>
@@ -354,7 +862,7 @@ export function BrowseScreen() {
             </View>
           ) : (
             <View layout={{ gap: store.settings.listMode === 'compactList' ? 10 : 6 }}>
-              {galleries.map((gallery) => (
+              {visibleGalleries.map((gallery) => (
                 <GalleryListRow
                   key={gallery.gid}
                   gallery={gallery}
