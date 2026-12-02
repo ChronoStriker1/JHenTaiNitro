@@ -69,4 +69,6 @@ export declare class DuoFold extends HybridObject {
   getDownloadsSizeBytes(): number
   startReaderPinchObserver(onScaleChange: (scale: number) => void): void
   stopReaderPinchObserver(): void
+  startScrollDirectionObserver(onDirectionChange: (direction: string) => void): void
+  stopScrollDirectionObserver(): void
 }

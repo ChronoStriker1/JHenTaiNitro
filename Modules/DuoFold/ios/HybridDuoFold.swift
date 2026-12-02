@@ -16,6 +16,12 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   private var scrollEndCallback: (any Callback<(), Void>)?
   private var scrollPollTimer: Timer?
   private var lastScrollTriggerTime: TimeInterval = 0
+  private var scrollDirCallback: (any Callback<String, Void>)?
+  private var scrollDirTimer: Timer?
+  private var scrollDirLastViewId: ObjectIdentifier?
+  private var scrollDirAnchorY: CGFloat = 0
+  private var scrollDirLastY: CGFloat = 0
+  private var scrollDirState: String = "top"
   private var appearanceMode: String = "system"
   private let defaults = UserDefaults.standard
   private let prefix = "jhentai_nitro_"
@@ -376,6 +382,120 @@ final class HybridDuoFold: HybridDuoFoldSpec {
       self?.pinchHelper?.detach()
       self?.pinchHelper = nil
     }
+  }
+
+  func startScrollDirectionObserver(onDirectionChange: any Callback<String, Void>) throws {
+    self.scrollDirCallback = onDirectionChange
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.scrollDirTimer?.invalidate()
+      self.scrollDirLastViewId = nil
+      self.scrollDirState = "top"
+      let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.pollScrollDirection()
+        }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.scrollDirTimer = timer
+    }
+  }
+
+  func stopScrollDirectionObserver() throws {
+    self.scrollDirCallback = nil
+    DispatchQueue.main.async { [weak self] in
+      self?.scrollDirTimer?.invalidate()
+      self?.scrollDirTimer = nil
+      self?.scrollDirLastViewId = nil
+    }
+  }
+
+  @MainActor
+  private func pollScrollDirection() {
+    guard let callback = scrollDirCallback, let window = activeWindow() else { return }
+    guard let sv = primaryVerticalScrollView(in: window) else { return }
+
+    let viewId = ObjectIdentifier(sv)
+    let y = sv.contentOffset.y + sv.adjustedContentInset.top
+    let visibleH = sv.bounds.height
+    let maxOffsetY = max(0, sv.contentSize.height - visibleH + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom)
+
+    if scrollDirLastViewId != viewId {
+      scrollDirLastViewId = viewId
+      scrollDirAnchorY = y
+      scrollDirLastY = y
+      if scrollDirState != "top" && y <= 16 {
+        scrollDirState = "top"
+        try? callback.callSync("top")
+      }
+      return
+    }
+
+    let delta = y - scrollDirLastY
+    scrollDirLastY = y
+
+    // Always show near the very top
+    if y <= 14 {
+      scrollDirAnchorY = y
+      if scrollDirState != "top" {
+        scrollDirState = "top"
+        try? callback.callSync("top")
+      }
+      return
+    }
+
+    // Ignore bottom rubber-band bounce so bouncing at bottom doesn't flash the search bar
+    if y > maxOffsetY + 4 {
+      return
+    }
+
+    if delta > 0.5 {
+      // Scrolling down
+      if scrollDirState == "down" {
+        scrollDirAnchorY = max(scrollDirAnchorY, y)
+      } else if y > 44 && (y - scrollDirAnchorY) >= 24 {
+        scrollDirState = "down"
+        scrollDirAnchorY = y
+        try? callback.callSync("down")
+      }
+    } else if delta < -0.5 {
+      // Scrolling up
+      if scrollDirState == "up" {
+        scrollDirAnchorY = min(scrollDirAnchorY, y)
+      } else if (scrollDirAnchorY - y) >= 14 {
+        scrollDirState = "up"
+        scrollDirAnchorY = y
+        try? callback.callSync("up")
+      }
+    }
+  }
+
+  @MainActor
+  private func primaryVerticalScrollView(in root: UIView) -> UIScrollView? {
+    var best: UIScrollView?
+    var bestArea: CGFloat = 0
+
+    func visit(_ view: UIView) {
+      if view.isHidden || view.alpha < 0.01 { return }
+      if view is WKWebView { return }
+      if let sv = view as? UIScrollView {
+        let w = sv.bounds.width
+        let h = sv.bounds.height
+        if w > 180 && h > 220 && sv.contentSize.height > h + 40 {
+          let area = w * h
+          if area > bestArea {
+            bestArea = area
+            best = sv
+          }
+        }
+      }
+      for sub in view.subviews {
+        visit(sub)
+      }
+    }
+
+    visit(root)
+    return best
   }
 
   @MainActor

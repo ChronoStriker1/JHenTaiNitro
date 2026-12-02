@@ -18,6 +18,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.3.1",
+          "buildVersion": "7",
+          "date": "2026-12-02T03:38:00Z",
+          "localizedDescription": "Scroll-aware sticky search bar, reliable Clear button, and live predictive tag autocomplete.\n\n- Sticky Search Header: hides automatically when scrolling down to maximize feed space, and immediately reappears at the top whenever you scroll up from anywhere in the gallery feed\n- Reliable Search Clear: added an inline ✕ button inside the search box and made Clear appear whenever text is entered, reliably wiping both React state and the native UITextField\n- Live Predictive Tag Autocomplete: integrated E-Hentai's official tagsuggest API (api.e-hentai.org/api.php) with debounced caching and colored namespace pills (artist, character, group, parody, female, male, mixed, language, other) — tap any predicted tag to fill it into your search query while preserving operators like - and ~",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.3.1/JHenTaiNitro-0.3.1.ipa",
+          "size": 16365270,
+          "sha256": "e304435f5090b8bc9a7a4526d45e1a044c2c062f1dc200a4190dd09164092157",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.3.0",
           "buildVersion": "6",
           "date": "2026-12-02T02:15:00Z",

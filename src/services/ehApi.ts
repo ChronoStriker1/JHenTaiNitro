@@ -1354,12 +1354,102 @@ const POPULAR_TAG_SUGGESTIONS: string[] = [
 ]
 
 export function suggestTags(input: string, extraTags: string[] = []): string[] {
-  const trimmed = input.trimEnd()
-  const parts = trimmed.split(/\s+/)
-  const last = (parts[parts.length - 1] ?? '').toLowerCase().replace(/^[-~"]/, '')
-  if (last.length < 2) return []
+  const token = extractActiveSearchToken(input)
+  if (token.clean.length < 2) return []
 
   const pool = Array.from(new Set([...extraTags, ...POPULAR_TAG_SUGGESTIONS]))
-  const matches = pool.filter((t) => t.toLowerCase().includes(last))
+  const matches = pool.filter((t) => t.toLowerCase().includes(token.clean))
   return matches.slice(0, 8)
+}
+
+export function extractActiveSearchToken(input: string): {
+  prefixText: string
+  operator: string
+  rawToken: string
+  clean: string
+} {
+  // If user ends with a space, they finished the previous token
+  if (!input || /\s$/.test(input)) {
+    return { prefixText: input, operator: '', rawToken: '', clean: '' }
+  }
+  // Find the last whitespace outside of quotes
+  let inQuotes = false
+  let lastSplit = -1
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (ch === '"') inQuotes = !inQuotes
+    else if (/\s/.test(ch) && !inQuotes) lastSplit = i
+  }
+  const prefixText = lastSplit >= 0 ? input.slice(0, lastSplit + 1) : ''
+  const rawToken = lastSplit >= 0 ? input.slice(lastSplit + 1) : input
+  const opMatch = rawToken.match(/^([-~])/)
+  const operator = opMatch ? opMatch[1] : ''
+  const withoutOp = operator ? rawToken.slice(1) : rawToken
+  const clean = withoutOp.replace(/"/g, '').replace(/\$$/, '').trim().toLowerCase()
+  return { prefixText, operator, rawToken, clean }
+}
+
+const tagSuggestCache = new Map<string, string[]>()
+
+export async function fetchTagSuggestions(input: string): Promise<string[]> {
+  const token = extractActiveSearchToken(input)
+  if (token.clean.length < 2) return []
+
+  const cached = tagSuggestCache.get(token.clean)
+  if (cached) return cached
+
+  try {
+    const res = await fetch('https://api.e-hentai.org/api.php', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+      },
+      body: JSON.stringify({
+        method: 'tagsuggest',
+        text: token.clean,
+      }),
+    })
+    if (!res.ok) return []
+    const data: any = await res.json()
+    const rawTags = data?.tags
+    if (!rawTags || typeof rawTags !== 'object') return []
+
+    const list: string[] = []
+    const seen = new Set<string>()
+    for (const item of Object.values(rawTags) as any[]) {
+      const ns = typeof item?.ns === 'string' ? item.ns.trim() : ''
+      const tn = typeof item?.tn === 'string' ? item.tn.trim() : ''
+      if (!tn) continue
+      const full = ns ? `${ns}:${tn}` : tn
+      if (seen.has(full)) continue
+      seen.add(full)
+      list.push(full)
+      if (list.length >= 12) break
+    }
+    if (tagSuggestCache.size > 200) {
+      const first = tagSuggestCache.keys().next().value
+      if (first) tagSuggestCache.delete(first)
+    }
+    tagSuggestCache.set(token.clean, list)
+    return list
+  } catch {
+    return []
+  }
+}
+
+export function formatTagForSearch(tag: string, operator = ''): string {
+  if (tag.endsWith(':')) return `${operator}${tag}`
+  const colon = tag.indexOf(':')
+  if (colon > 0) {
+    const ns = tag.slice(0, colon)
+    const name = tag.slice(colon + 1)
+    if (name.includes(' ')) {
+      return `${operator}${ns}:"${name}$"`
+    }
+    return `${operator}${ns}:${name}$`
+  }
+  return tag.includes(' ') ? `${operator}"${tag}"` : `${operator}${tag}`
 }

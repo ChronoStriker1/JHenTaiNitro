@@ -19,12 +19,16 @@ import {
   dismissKeyboard,
   pickImageBase64,
   useDuoMetrics,
+  useScrollDirection,
   useScrollNearBottom,
 } from '../services/duo'
 import {
   countActiveFilters,
+  extractActiveSearchToken,
   fetchFavoriteCategories,
   fetchFeed,
+  fetchTagSuggestions,
+  formatTagForSearch,
   searchByImageBase64,
   suggestTags,
   type FeedSource,
@@ -78,6 +82,19 @@ const JUMP_PRESETS: { value: string; label: string }[] = [
   { value: '1y', label: '-1 Year' },
 ]
 
+const NAMESPACE_BADGE_COLORS: Record<string, string> = {
+  artist: '#ff9500',
+  group: '#ff9f0a',
+  parody: '#af52de',
+  character: '#5856d6',
+  female: '#ff2d55',
+  male: '#007aff',
+  mixed: '#32ade6',
+  language: '#34c759',
+  other: '#8e8e93',
+  cosplayer: '#00c7be',
+}
+
 export function BrowseScreen() {
   const theme = useTheme()
   const duo = useDuoMetrics()
@@ -92,9 +109,15 @@ export function BrowseScreen() {
   const [favcat, setFavcat] = useState<number | undefined>(undefined)
   const [jumpDate, setJumpDate] = useState<string>('')
   const [searchText, setSearchText] = useState(initialSearch)
+  const [searchDefaultValue, setSearchDefaultValue] = useState(initialSearch)
+  const [searchInputKey, setSearchInputKey] = useState(0)
   const [committedSearch, setCommittedSearch] = useState(initialSearch)
   const [imageSearchLabel, setImageSearchLabel] = useState<string | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
+  const [searchBarVisible, setSearchBarVisible] = useState(true)
+  const [suggestionsHidden, setSuggestionsHidden] = useState(false)
+  const [liveSuggestions, setLiveSuggestions] = useState<string[]>([])
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false)
   const [quickName, setQuickName] = useState('')
   const [customJump, setCustomJump] = useState('')
   const [galleries, setGalleries] = useState<GallerySummary[]>([])
@@ -105,6 +128,7 @@ export function BrowseScreen() {
   const searchInputRef = useRef<TextInputRef | null>(null)
   const quickNameRef = useRef<TextInputRef | null>(null)
   const requestIdRef = useRef(0)
+  const suggestReqIdRef = useRef(0)
 
   const activeFilterCount = countActiveFilters(store.filters)
   const loggedIn = hasLoggedIn(store.settings)
@@ -115,10 +139,67 @@ export function BrowseScreen() {
     () => [...store.myTags.map((t) => t.tag), ...store.searchHistory],
     [store.myTags, store.searchHistory],
   )
-  const tagSuggestions = useMemo(
+  const activeToken = useMemo(() => extractActiveSearchToken(searchText), [searchText])
+  const localSuggestions = useMemo(
     () => suggestTags(searchText, extraAutocompleteTags),
     [searchText, extraAutocompleteTags],
   )
+
+  // Live predictive tag suggestions via E-Hentai tagsuggest API (debounced)
+  useEffect(() => {
+    if (suggestionsHidden || activeToken.clean.length < 2) {
+      setLiveSuggestions([])
+      setLoadingSuggestions(false)
+      return
+    }
+    const reqId = ++suggestReqIdRef.current
+    setLoadingSuggestions(true)
+    const timer = setTimeout(() => {
+      fetchTagSuggestions(searchText)
+        .then((tags) => {
+          if (reqId !== suggestReqIdRef.current) return
+          setLiveSuggestions(tags)
+        })
+        .catch(() => {
+          if (reqId !== suggestReqIdRef.current) return
+          setLiveSuggestions([])
+        })
+        .finally(() => {
+          if (reqId === suggestReqIdRef.current) {
+            setLoadingSuggestions(false)
+          }
+        })
+    }, 160)
+    return () => clearTimeout(timer)
+  }, [searchText, activeToken.clean, suggestionsHidden])
+
+  const mergedSuggestions = useMemo(() => {
+    if (suggestionsHidden || activeToken.clean.length < 2) return []
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const tag of [...liveSuggestions, ...localSuggestions]) {
+      const key = tag.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(tag)
+      if (out.length >= 10) break
+    }
+    return out
+  }, [liveSuggestions, localSuggestions, suggestionsHidden, activeToken.clean])
+
+  const showSuggestionsPanel =
+    !suggestionsHidden &&
+    activeToken.clean.length >= 2 &&
+    (mergedSuggestions.length > 0 || loadingSuggestions)
+
+  // Hide sticky search bar when scrolling down; always reveal when scrolling up or at top
+  useScrollDirection(!toolsOpen && !showSuggestionsPanel, (dir) => {
+    if (dir === 'down') {
+      setSearchBarVisible(false)
+    } else {
+      setSearchBarVisible(true)
+    }
+  })
 
   // Refresh E-Hentai favorite category labels when switching to Favorites
   useEffect(() => {
@@ -309,35 +390,67 @@ export function BrowseScreen() {
     return out
   }, [visibleGalleries, cols])
 
-  const submitQuery = useCallback((q: string) => {
-    const trimmed = q.trim()
-    searchInputRef.current?.blur()
-    dismissKeyboard()
-    if (trimmed) {
-      addSearchHistory(trimmed)
+  const setNativeSearchText = useCallback((next: string, forceRemount = false) => {
+    setSearchText(next)
+    setSearchDefaultValue(next)
+    try {
+      searchInputRef.current?.setText(next)
+    } catch {
+      // ignore if ref not mounted
     }
-    setSearchText(trimmed)
-    searchInputRef.current?.setText(trimmed)
-    setCommittedSearch(trimmed)
-    setToolsOpen(false)
+    if (forceRemount) {
+      setSearchInputKey((k) => k + 1)
+    }
   }, [])
+
+  const handleClearSearch = useCallback(() => {
+    try {
+      searchInputRef.current?.blur()
+    } catch {
+      // ignore
+    }
+    dismissKeyboard()
+    setLiveSuggestions([])
+    setSuggestionsHidden(true)
+    setNativeSearchText('', true)
+    setCommittedSearch('')
+    setImageSearchLabel(null)
+    setSearchBarVisible(true)
+  }, [setNativeSearchText])
+
+  const submitQuery = useCallback(
+    (q: string) => {
+      const trimmed = q.trim()
+      try {
+        searchInputRef.current?.blur()
+      } catch {
+        // ignore
+      }
+      dismissKeyboard()
+      if (trimmed) {
+        addSearchHistory(trimmed)
+      }
+      setSuggestionsHidden(true)
+      setLiveSuggestions([])
+      setNativeSearchText(trimmed, trimmed === '')
+      setCommittedSearch(trimmed)
+      setToolsOpen(false)
+      setSearchBarVisible(true)
+    },
+    [setNativeSearchText],
+  )
 
   const applyTagSuggestion = useCallback(
     (tag: string) => {
-      const parts = searchText.trimEnd().split(/\s+/)
-      const formatted = tag.includes(' ') && !tag.endsWith(':')
-        ? (() => {
-            const colon = tag.indexOf(':')
-            if (colon > 0) return `${tag.slice(0, colon)}:"${tag.slice(colon + 1)}$"`
-            return `"${tag}"`
-          })()
-        : tag
-      parts[parts.length - 1] = formatted
-      const nextText = parts.join(' ') + (tag.endsWith(':') ? '' : ' ')
-      setSearchText(nextText)
-      searchInputRef.current?.setText(nextText)
+      const token = extractActiveSearchToken(searchText)
+      const formatted = formatTagForSearch(tag, token.operator)
+      const suffix = tag.endsWith(':') ? '' : ' '
+      const nextText = `${token.prefixText}${formatted}${suffix}`
+      setLiveSuggestions([])
+      setSuggestionsHidden(!tag.endsWith(':'))
+      setNativeSearchText(nextText, true)
     },
-    [searchText],
+    [searchText, setNativeSearchText],
   )
 
   const handleImageSearch = useCallback(async () => {
@@ -350,6 +463,7 @@ export function BrowseScreen() {
     setError(null)
     setNextGid(undefined)
     setImageSearchLabel('Visual Image Search Results')
+    setSearchBarVisible(true)
     try {
       const res = await searchByImageBase64({
         base64Jpeg: base64,
@@ -370,28 +484,43 @@ export function BrowseScreen() {
     }
   }, [store.filters.onlySearchExpunged, store.settings.useExHentai])
 
+  const hasAnySearchOrClearable =
+    searchText.length > 0 || committedSearch.length > 0 || Boolean(imageSearchLabel)
+  const shouldShowStickyHeader = searchBarVisible || toolsOpen || showSuggestionsPanel
+
   return (
     <View
       layout={{
         flex: 1,
+        paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
       style={{ background: theme.bg }}
     >
-      <AppScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
+      {/* Sticky Search Header: hides when scrolling down, always reappears when scrolling up */}
+      {shouldShowStickyHeader ? (
         <View
           layout={{
             paddingHorizontal: horizontalPad,
-            paddingTop: 10,
-            paddingBottom: insets.bottom + 28,
-            gap: 12,
+            paddingTop: 6,
+            paddingBottom: 10,
+            gap: 8,
           }}
+          style={{ background: theme.bg, borderColor: theme.border }}
         >
-          {/* Search bar + Filters + Tools */}
+          {/* Search input + Clear + Tools + Filters + Go */}
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View
-              layout={{ flex: 1, height: 40, justifyContent: 'center', paddingHorizontal: 12 }}
+              layout={{
+                flex: 1,
+                height: 40,
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingLeft: 12,
+                paddingRight: 8,
+                gap: 6,
+              }}
               style={{
                 background: theme.surface,
                 cornerRadius: 14,
@@ -399,18 +528,35 @@ export function BrowseScreen() {
               }}
             >
               <TextInput
+                key={searchInputKey}
                 ref={searchInputRef as any}
-                defaultValue={initialSearch}
+                defaultValue={searchDefaultValue}
                 placeholder="Search tags, artist, or title..."
-                onTextChanged={(c) => setSearchText(c.text)}
+                onTextChanged={(c) => {
+                  setSearchText(c.text)
+                  setSuggestionsHidden(false)
+                  setSearchBarVisible(true)
+                }}
                 layout={{ flex: 1, height: 38 }}
               />
+              {searchText.length > 0 ? (
+                <TapBox
+                  onTap={handleClearSearch}
+                  layout={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ cornerRadius: 11, background: theme.surfaceAlt }}
+                >
+                  <Text fontSize={12} fontWeight="bold" color={theme.textMuted}>
+                    ✕
+                  </Text>
+                </TapBox>
+              ) : null}
             </View>
             <GlassButton
               label={toolsOpen ? 'Tools ▲' : 'Tools'}
               active={toolsOpen || Boolean(jumpDate)}
               onTap={() => {
                 dismissKeyboard()
+                setSuggestionsHidden(true)
                 setToolsOpen((v) => !v)
               }}
               layout={{ height: 40 }}
@@ -425,53 +571,76 @@ export function BrowseScreen() {
               layout={{ height: 40 }}
             />
             <GlassButton label="Go" active onTap={() => submitQuery(searchText)} layout={{ height: 40 }} />
-            {committedSearch || imageSearchLabel ? (
-              <GlassButton
-                label="Clear"
-                onTap={() => {
-                  setSearchText('')
-                  setCommittedSearch('')
-                  setImageSearchLabel(null)
-                  searchInputRef.current?.setText('')
-                }}
-                layout={{ height: 40 }}
-              />
+            {hasAnySearchOrClearable ? (
+              <GlassButton label="Clear" onTap={handleClearSearch} layout={{ height: 40 }} />
             ) : null}
           </View>
 
-          {/* Tag Autocomplete suggestions */}
-          {tagSuggestions.length > 0 && searchText.trim() !== committedSearch ? (
+          {/* Live Predictive Tag Suggestions */}
+          {showSuggestionsPanel ? (
             <View
-              layout={{ padding: 10, gap: 6 }}
+              layout={{ padding: 10, gap: 8 }}
               style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
             >
-              <Text fontSize={11} fontWeight="semibold" color={theme.textMuted}>
-                TAG SUGGESTIONS
-              </Text>
-              <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                {tagSuggestions.map((tag) => (
-                  <TapBox
-                    key={tag}
-                    onTap={() => applyTagSuggestion(tag)}
-                    layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
-                    style={{ cornerRadius: 8, background: theme.surfaceAlt }}
-                  >
-                    <Text fontSize={12} fontWeight="medium" color={theme.accent}>
-                      {tag}
-                    </Text>
-                  </TapBox>
-                ))}
+              <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text fontSize={11} fontWeight="semibold" color={theme.textMuted}>
+                  {loadingSuggestions && mergedSuggestions.length === 0
+                    ? `SEARCHING E-HENTAI TAGS FOR “${activeToken.clean}”...`
+                    : `PREDICTED TAGS · TAP TO FILL`}
+                </Text>
+                <TapBox onTap={() => setSuggestionsHidden(true)} layout={{ paddingHorizontal: 6, paddingVertical: 2 }}>
+                  <Text fontSize={11.5} color={theme.accent}>
+                    Hide
+                  </Text>
+                </TapBox>
               </View>
+              {mergedSuggestions.length > 0 ? (
+                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {mergedSuggestions.map((tag) => {
+                    const colonIdx = tag.indexOf(':')
+                    const ns = colonIdx > 0 ? tag.slice(0, colonIdx) : ''
+                    const name = colonIdx > 0 ? tag.slice(colonIdx + 1) : tag
+                    const badgeColor = NAMESPACE_BADGE_COLORS[ns] ?? theme.accent
+                    return (
+                      <TapBox
+                        key={tag}
+                        onTap={() => applyTagSuggestion(tag)}
+                        layout={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 5,
+                          paddingHorizontal: 9,
+                          paddingVertical: 5,
+                        }}
+                        style={{ cornerRadius: 9, background: theme.surfaceAlt }}
+                      >
+                        {ns ? (
+                          <View
+                            layout={{ paddingHorizontal: 5, paddingVertical: 1 }}
+                            style={{ cornerRadius: 5, background: badgeColor }}
+                          >
+                            <Text fontSize={10} fontWeight="bold" color="#ffffff">
+                              {ns}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <Text fontSize={12.5} fontWeight="medium" color={theme.text}>
+                          {name || tag}
+                        </Text>
+                      </TapBox>
+                    )
+                  })}
+                </View>
+              ) : null}
             </View>
           ) : null}
 
-          {/* Search Tools Drawer: Quick Searches, Search History, Image Search, Jump to Date */}
+          {/* Search Tools Drawer */}
           {toolsOpen ? (
             <View
               layout={{ padding: 14, gap: 14 }}
               style={{ background: theme.surface, cornerRadius: 14, borderColor: theme.border }}
             >
-              {/* Image Search + Save Quick Search */}
               <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 <GlassButton
                   label="Search by Image (Photos)"
@@ -495,24 +664,21 @@ export function BrowseScreen() {
                 </TapBox>
               </View>
 
-              {/* Quick Search Presets */}
               <View layout={{ gap: 6 }}>
                 <Text fontSize={11.5} fontWeight="semibold" color={theme.textMuted}>
                   QUICK SEARCH PRESETS
                 </Text>
-                <View layout={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <View
-                    layout={{ flex: 1, height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
-                    style={{ background: theme.surfaceAlt, cornerRadius: 8 }}
-                  >
-                    <TextInput
-                      ref={quickNameRef as any}
-                      defaultValue={quickName}
-                      placeholder="Preset label (optional)..."
-                      onTextChanged={(c) => setQuickName(c.text)}
-                      layout={{ flex: 1, height: 32 }}
-                    />
-                  </View>
+                <View
+                  layout={{ height: 34, paddingHorizontal: 10, justifyContent: 'center' }}
+                  style={{ background: theme.surfaceAlt, cornerRadius: 8 }}
+                >
+                  <TextInput
+                    ref={quickNameRef as any}
+                    defaultValue={quickName}
+                    placeholder="Preset label (optional)..."
+                    onTextChanged={(c) => setQuickName(c.text)}
+                    layout={{ flex: 1, height: 32 }}
+                  />
                 </View>
                 {store.quickSearches.length === 0 ? (
                   <Text fontSize={12} color={theme.textMuted}>
@@ -547,7 +713,6 @@ export function BrowseScreen() {
                 )}
               </View>
 
-              {/* Recent Search History */}
               {store.searchHistory.length > 0 ? (
                 <View layout={{ gap: 6 }}>
                   <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -583,7 +748,6 @@ export function BrowseScreen() {
                 </View>
               ) : null}
 
-              {/* Jump to Date */}
               <View layout={{ gap: 6 }}>
                 <Text fontSize={11.5} fontWeight="semibold" color={theme.textMuted}>
                   JUMP TO DATE (ON INDEX / SEARCH / FAVORITES)
@@ -641,7 +805,19 @@ export function BrowseScreen() {
               </View>
             </View>
           ) : null}
+        </View>
+      ) : null}
 
+      {/* Scrollable Gallery Wall */}
+      <AppScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+        <View
+          layout={{
+            paddingHorizontal: horizontalPad,
+            paddingTop: 6,
+            paddingBottom: insets.bottom + 28,
+            gap: 12,
+          }}
+        >
           {/* Compact active-filter / jump / block indicator bar */}
           {activeFilterCount > 0 || jumpDate || blockedCount > 0 ? (
             <View

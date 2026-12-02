@@ -134,6 +134,10 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun stopReaderPinchObserver() {}
 
+  override fun startScrollDirectionObserver(onDirectionChange: Callback<(direction: String) -> Unit>) {}
+
+  override fun stopScrollDirectionObserver() {}
+
   companion object : HybridDuoFoldSpec.Companion {
     override fun constructor() = HybridDuoFold()
   }

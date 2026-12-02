@@ -260,6 +260,33 @@ export function useReaderPinchZoom(enabled: boolean, onScaleFactor: (factor: num
   }, [enabled])
 }
 
+export function useScrollDirection(
+  enabled: boolean,
+  onDirection: (direction: 'up' | 'down' | 'top') => void,
+): void {
+  const cbRef = useRef(onDirection)
+  cbRef.current = onDirection
+  useEffect(() => {
+    if (!enabled) return
+    try {
+      nativeDuo.startScrollDirectionObserver((dir) => {
+        if (dir === 'up' || dir === 'down' || dir === 'top') {
+          cbRef.current(dir)
+        }
+      })
+    } catch {
+      // ignore
+    }
+    return () => {
+      try {
+        nativeDuo.stopScrollDirectionObserver()
+      } catch {
+        // ignore
+      }
+    }
+  }, [enabled])
+}
+
 export function useScrollNearBottom(enabled: boolean, onNearBottom: () => void): void {
   const cbRef = useRef(onNearBottom)
   cbRef.current = onNearBottom
