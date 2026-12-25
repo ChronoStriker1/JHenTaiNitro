@@ -8,7 +8,15 @@ import {
   View,
 } from 'nitro-ui-renderer'
 import { AppScrollView, GlassButton, RemoteImage, TapBox, ThumbImage, useTheme } from '../components/ui'
+import { getCookieHeaderForUrl } from '../services/cookiePolicy'
 import { getOfflinePageLocalUri } from '../services/downloadManager'
+import {
+  computeThumbsPerPage,
+  getTargetThumbPage,
+  inferBatchSizeFromResponse,
+  mergeGalleryThumbnails,
+  shouldResolvePageIndex,
+} from '../services/readerState'
 import {
   saveImageToPhotos,
   setKeepScreenAwake,
@@ -102,11 +110,21 @@ export function ReaderScreen() {
   const [companionOpen, setCompanionOpen] = useState<boolean>(false)
   const [companionTab, setCompanionTab] = useState<'pages' | 'layout'>('pages')
   const [resolvedUrls, setResolvedUrls] = useState<Record<number, string>>({})
-  const [loadingIndices, setLoadingIndices] = useState<Record<number, boolean>>({})
+  const [failedIndices, setFailedIndices] = useState<Record<number, boolean>>({})
+  const [thumbsPerPage, setThumbsPerPage] = useState<number>(() =>
+    computeThumbsPerPage(initialDetail.thumbnails, initialDetail.loadedThumbPages),
+  )
+  const [thumbRetryNonce, setThumbRetryNonce] = useState<number>(0)
   const [zoomScale, setZoomScale] = useState<number>(1)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [webtoonCount, setWebtoonCount] = useState<number>(Math.max(12, initialIndex + 10))
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const loadingIndicesRef = useRef<Set<number>>(new Set())
+  const mountedRef = useRef<boolean>(true)
+  const attemptedThumbPagesRef = useRef<{ key: string; pages: Set<number> }>({
+    key: '',
+    pages: new Set(),
+  })
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg)
@@ -115,7 +133,9 @@ export function ReaderScreen() {
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
   }, [])
@@ -142,6 +162,7 @@ export function ReaderScreen() {
   // Reset zoom when changing pages
   useEffect(() => {
     if (zoomScale !== 1) setZoomScale(1)
+    setFailedIndices((prev) => (Object.keys(prev).length > 0 ? {} : prev))
   }, [pageIndex])
 
   // Keep screen awake while reading if enabled in Settings
@@ -175,8 +196,13 @@ export function ReaderScreen() {
 
   useEffect(() => {
     if (thumbByIndex.has(pageIndex)) return
-    const perPage = detail.thumbnails.length > 0 ? Math.max(20, Math.round(detail.thumbnails.length / Math.max(1, detail.loadedThumbPages))) : 40
-    const targetThumbPage = Math.floor(pageIndex / perPage)
+    const targetThumbPage = getTargetThumbPage(pageIndex, thumbsPerPage)
+    const attemptKey = `${detail.gid}:${store.settings.useExHentai}:${pageIndex}:${thumbRetryNonce}`
+    if (attemptedThumbPagesRef.current.key !== attemptKey) {
+      attemptedThumbPagesRef.current = { key: attemptKey, pages: new Set() }
+    }
+    if (attemptedThumbPagesRef.current.pages.has(targetThumbPage)) return
+    attemptedThumbPagesRef.current.pages.add(targetThumbPage)
     let cancelled = false
     fetchGalleryDetail({
       gid: detail.gid,
@@ -186,20 +212,29 @@ export function ReaderScreen() {
       cookieHeader: getCookieHeader(),
     })
       .then((res) => {
-        if (cancelled) return
-        setDetail((prev) => {
-          const seen = new Set(prev.thumbnails.map((t) => t.index))
-          const merged = [...prev.thumbnails, ...res.thumbnails.filter((t) => !seen.has(t.index))].sort(
-            (a, b) => a.index - b.index,
-          )
-          return { ...prev, thumbnails: merged }
-        })
+        if (cancelled || !mountedRef.current) return
+        const detectedPerPage = inferBatchSizeFromResponse(
+          res.thumbnails,
+          targetThumbPage,
+          thumbsPerPage,
+        )
+        if (detectedPerPage !== thumbsPerPage) {
+          setThumbsPerPage(detectedPerPage)
+        }
+        setDetail((prev) => mergeGalleryThumbnails(prev, res.thumbnails))
+        const containsPage = res.thumbnails.some((t) => t.index === pageIndex)
+        if (!containsPage && detectedPerPage === thumbsPerPage) {
+          setFailedIndices((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }))
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (cancelled || !mountedRef.current) return
+        setFailedIndices((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }))
+      })
     return () => {
       cancelled = true
     }
-  }, [pageIndex, thumbByIndex, detail.gid, detail.token, detail.thumbnails.length, detail.loadedThumbPages, store.settings.useExHentai])
+  }, [pageIndex, thumbByIndex, detail.gid, detail.token, thumbsPerPage, store.settings.useExHentai, thumbRetryNonce])
 
   // Compute current visible page(s)
   const spreads = useMemo(() => buildSpreadPairs(totalPages, firstPageAlone), [totalPages, firstPageAlone])
@@ -227,8 +262,9 @@ export function ReaderScreen() {
       }
     }
     for (const idx of targets) {
-      if (idx < 0 || idx >= totalPages) continue
-      if (resolvedUrls[idx] || loadingIndices[idx]) continue
+      if (!shouldResolvePageIndex(idx, totalPages, resolvedUrls, failedIndices, loadingIndicesRef.current)) {
+        continue
+      }
 
       // 1. Check offline local file first (zero network!)
       const localUri = getOfflinePageLocalUri(detail.gid, idx)
@@ -244,14 +280,18 @@ export function ReaderScreen() {
         continue
       }
 
-      setLoadingIndices((prev) => ({ ...prev, [idx]: true }))
+      loadingIndicesRef.current.add(idx)
       resolveFullImageUrl(thumb.pageUrl, getCookieHeader())
         .then((imgUrl) => {
+          if (!mountedRef.current) return
           setResolvedUrls((prev) => ({ ...prev, [idx]: imgUrl }))
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!mountedRef.current) return
+          setFailedIndices((prev) => (prev[idx] ? prev : { ...prev, [idx]: true }))
+        })
         .finally(() => {
-          setLoadingIndices((prev) => ({ ...prev, [idx]: false }))
+          loadingIndicesRef.current.delete(idx)
         })
     }
   }, [
@@ -260,12 +300,28 @@ export function ReaderScreen() {
     totalPages,
     thumbByIndex,
     resolvedUrls,
-    loadingIndices,
+    failedIndices,
     store.settings.preloadPageCount,
     isWebtoonMode,
     webtoonCount,
     detail.gid,
   ])
+
+  const retryFailedPage = useCallback(
+    (idx: number) => {
+      setFailedIndices((prev) => {
+        if (!prev[idx]) return prev
+        const next = { ...prev }
+        delete next[idx]
+        return next
+      })
+      if (!thumbByIndex.has(idx)) {
+        attemptedThumbPagesRef.current = { key: '', pages: new Set() }
+        setThumbRetryNonce((n) => n + 1)
+      }
+    },
+    [thumbByIndex],
+  )
 
   const goNext = useCallback(() => {
     if (isBookMode) {
@@ -303,7 +359,7 @@ export function ReaderScreen() {
       return
     }
     showToast('Saving to Photos...')
-    const result = await saveImageToPhotos(url, getCookieHeader())
+    const result = await saveImageToPhotos(url, getCookieHeaderForUrl(url, getCookieHeader()))
     showToast(result)
   }, [resolvedUrls, pageIndex, showToast])
 
@@ -319,6 +375,7 @@ export function ReaderScreen() {
       return
     }
     showToast('Loading original resolution...')
+    retryFailedPage(pageIndex)
     try {
       const origUrl = await resolveFullImageUrl(thumb.pageUrl, getCookieHeader(), {
         loadOriginal: true,
@@ -329,7 +386,7 @@ export function ReaderScreen() {
     } catch (e) {
       showToast(`Reload failed: ${e instanceof Error ? e.message : String(e)}`)
     }
-  }, [thumbByIndex, pageIndex, showToast])
+  }, [thumbByIndex, pageIndex, showToast, retryFailedPage])
 
   const cycleZoom = useCallback(() => {
     setZoomScale((prev) => {
@@ -450,7 +507,7 @@ export function ReaderScreen() {
           />
         ) : (
           <Text fontSize={13} color="#8c94a3">
-            {`Loading page ${idx + 1}...`}
+            {failedIndices[idx] ? `Failed to load page ${idx + 1}` : `Loading page ${idx + 1}...`}
           </Text>
         )}
       </View>
@@ -574,6 +631,10 @@ export function ReaderScreen() {
                 <TapBox
                   key={idx}
                   onTap={() => {
+                    if (!url && failedIndices[idx]) {
+                      retryFailedPage(idx)
+                      return
+                    }
                     setPageIndex(idx)
                     setHudVisible((v) => !v)
                   }}
@@ -597,7 +658,9 @@ export function ReaderScreen() {
                     />
                   ) : (
                     <Text fontSize={13} color="#7d8594">
-                      {`Loading page ${idx + 1}...`}
+                      {failedIndices[idx]
+                        ? `Failed to load page ${idx + 1} · Tap to retry`
+                        : `Loading page ${idx + 1}...`}
                     </Text>
                   )}
                 </TapBox>
@@ -675,6 +738,24 @@ export function ReaderScreen() {
           <View layout={{ flex: tapCenterFlex }} gestureRecognizers={centerZoneGestures} />
           <View layout={{ flex: tapEdgeFlex }} gestureRecognizers={rightZoneGestures} />
         </View>
+      ) : null}
+
+      {!companionOpen && !isWebtoonMode && failedIndices[pageIndex] && !resolvedUrls[pageIndex] ? (
+        <TapBox
+          onTap={() => retryFailedPage(pageIndex)}
+          layout={{
+            position: 'absolute',
+            bottom: Math.max(24, insets.bottom + 18),
+            alignSelf: 'center',
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+          }}
+          style={{ cornerRadius: 14, background: hudBg }}
+        >
+          <Text fontSize={12.5} fontWeight="bold" color="#ffffff">
+            {`Retry Page ${pageIndex + 1}`}
+          </Text>
+        </TapBox>
       ) : null}
 
       {/* Floating Reset Zoom pill when zoomed */}

@@ -129,6 +129,27 @@ export function BrowseScreen() {
   const quickNameRef = useRef<TextInputRef | null>(null)
   const requestIdRef = useRef(0)
   const suggestReqIdRef = useRef(0)
+  const [isFocused, setIsFocused] = useState<boolean>(() => navigation.isFocused?.() ?? true)
+  const isFocusedRef = useRef<boolean>(isFocused)
+  isFocusedRef.current = isFocused
+
+  useEffect(() => {
+    const current = navigation.isFocused?.() ?? true
+    isFocusedRef.current = current
+    setIsFocused(current)
+    const unsubFocus = navigation.addListener?.('focus', () => {
+      isFocusedRef.current = true
+      setIsFocused(true)
+    })
+    const unsubBlur = navigation.addListener?.('blur', () => {
+      isFocusedRef.current = false
+      setIsFocused(false)
+    })
+    return () => {
+      unsubFocus?.()
+      unsubBlur?.()
+    }
+  }, [navigation])
 
   const activeFilterCount = countActiveFilters(store.filters)
   const loggedIn = hasLoggedIn(store.settings)
@@ -350,7 +371,8 @@ export function BrowseScreen() {
   // Auto-load next page when scrolling near bottom
   useScrollNearBottom(
     Boolean(
-      store.settings.autoLoadMore &&
+      isFocused &&
+        store.settings.autoLoadMore &&
         !imageSearchLabel &&
         nextGid &&
         !loading &&
@@ -358,7 +380,7 @@ export function BrowseScreen() {
         galleries.length > 0,
     ),
     () => {
-      if (nextGid && !loading && !loadingMore && !imageSearchLabel) {
+      if (isFocusedRef.current && nextGid && !loading && !loadingMore && !imageSearchLabel) {
         loadFeed({ reset: false, next: nextGid })
       }
     },
