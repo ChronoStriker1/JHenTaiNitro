@@ -211,10 +211,12 @@ export function ThumbImage({
   thumb,
   layout,
   style,
+  resizeMode = 'cover',
 }: {
   thumb: GalleryPageThumb
   layout?: LayoutStyleProps
   style?: SharedStyleProps
+  resizeMode?: 'cover' | 'contain' | 'stretch' | 'center'
 }) {
   const theme = useTheme()
   const loader = useMemo(() => getThumbImageLoader(thumb), [thumb])
@@ -225,7 +227,7 @@ export function ThumbImage({
     <Image
       image={loader}
       recyclingKey={`${thumb.thumbUrl}#${thumb.index}`}
-      resizeMode="cover"
+      resizeMode={resizeMode}
       layout={layout}
       style={{ background: theme.surfaceAlt, ...style }}
     />

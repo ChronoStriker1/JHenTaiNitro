@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resetNativeMockHandlers, setNativeMockHandlers } from './helpers/mockNative'
 import {
   canSendCookiesToUrl,
   getCookieHeaderForUrl,
@@ -89,6 +90,7 @@ describe('image and API request paths enforce redirect-safe cookie policy', () =
   afterEach(() => {
     globalThis.fetch = originalFetch
     setAllowedCustomOrigin('')
+    resetNativeMockHandlers()
   })
 
   test('cookie-bearing image, API, download, and Save to Photos requests respect built-in hosts and custom https origin', async () => {
@@ -128,83 +130,60 @@ describe('image and API request paths enforce redirect-safe cookie policy', () =
     const sampleImgBytes = [1, 2, 3, 4]
     const sampleImgBytesB64 = Buffer.from(sampleImgBytes).toString('base64')
 
-    mock.module('app-duofold', () => ({
-      DuoFold: class {
-        getMetrics() {
-          return { width: 400, height: 800, scale: 3, hasVerticalBar: false, folds: [] }
-        }
-        getStorage(key: string) {
-          return storage.get(key)
-        }
-        setStorage(key: string, value: string) {
-          storage.set(key, value)
-        }
-        removeStorage(key: string) {
-          storage.delete(key)
-        }
-        setAppearanceMode() {}
-        setPrivacyBlurEnabled() {}
-        localFileExists() {
-          return false
-        }
-        downloadFile(url: string, relativePath: string, cookieHeader: string, allowedOrigin: string) {
-          nativeDownloads.push({ url, relativePath, cookieHeader, allowedOrigin })
-          return Promise.resolve(true)
-        }
-        saveImageToPhotos(imageUrl: string, cookieHeader: string, allowedOrigin: string) {
-          nativeSaves.push({ imageUrl, cookieHeader, allowedOrigin })
-          return Promise.resolve('Saved to Photos')
-        }
-        fetchScopedHttp(
-          url: string,
-          method: string,
-          contentType: string,
-          accept: string,
-          bodyBase64: string,
-          cookieHeader: string,
-          allowedOrigin: string,
-        ) {
-          nativeScopedHttpCalls.push({
-            url,
-            method,
-            contentType,
-            accept,
-            bodyBase64,
-            cookieHeader,
-            allowedOrigin,
-          })
-          if (url === retryUrl) {
-            retryAttempts += 1
-            if (retryAttempts === 1) {
-              return Promise.resolve({ status: 503, body: bytesToArrayBuffer([]) })
-            }
-            return Promise.resolve({ status: 200, body: bytesToArrayBuffer(sampleImgBytes) })
-          }
-          if (url === failUrl) {
-            return Promise.resolve({ status: 403, body: bytesToArrayBuffer([]) })
-          }
-          if (url.endsWith('/api.php')) {
-            return Promise.resolve({ status: 200, body: textToArrayBuffer(sampleJson) })
-          }
-          if (url.includes('/s/') || url.includes('gallerypopups.php') || url.includes('image_lookup.php')) {
-            return Promise.resolve({ status: 200, body: textToArrayBuffer(sampleHtml) })
+    setNativeMockHandlers({
+      getStorage: (key) => storage.get(key),
+      setStorage: (key, value) => {
+        storage.set(key, value)
+      },
+      removeStorage: (key) => {
+        storage.delete(key)
+      },
+      localFileExists: () => false,
+      downloadFile: (url, relativePath, cookieHeader, allowedOrigin) => {
+        nativeDownloads.push({ url, relativePath, cookieHeader, allowedOrigin })
+        return Promise.resolve(true)
+      },
+      saveImageToPhotos: (imageUrl, cookieHeader, allowedOrigin) => {
+        nativeSaves.push({ imageUrl, cookieHeader, allowedOrigin })
+        return Promise.resolve('Saved to Photos')
+      },
+      fetchScopedHttp: (
+        url,
+        method,
+        contentType,
+        accept,
+        bodyBase64,
+        cookieHeader,
+        allowedOrigin,
+      ) => {
+        nativeScopedHttpCalls.push({
+          url,
+          method,
+          contentType,
+          accept,
+          bodyBase64,
+          cookieHeader,
+          allowedOrigin,
+        })
+        if (url === retryUrl) {
+          retryAttempts += 1
+          if (retryAttempts === 1) {
+            return Promise.resolve({ status: 503, body: bytesToArrayBuffer([]) })
           }
           return Promise.resolve({ status: 200, body: bytesToArrayBuffer(sampleImgBytes) })
         }
-      },
-    }))
-
-    mock.module('nitro-ui-renderer/hybrids', () => ({
-      ImageLoader: class {
-        fn: () => Promise<ArrayBuffer>
-        constructor(fn: () => Promise<ArrayBuffer>) {
-          this.fn = fn
+        if (url === failUrl) {
+          return Promise.resolve({ status: 403, body: bytesToArrayBuffer([]) })
         }
-        loadImage() {
-          return this.fn()
+        if (url.endsWith('/api.php')) {
+          return Promise.resolve({ status: 200, body: textToArrayBuffer(sampleJson) })
         }
+        if (url.includes('/s/') || url.includes('gallerypopups.php') || url.includes('image_lookup.php')) {
+          return Promise.resolve({ status: 200, body: textToArrayBuffer(sampleHtml) })
+        }
+        return Promise.resolve({ status: 200, body: bytesToArrayBuffer(sampleImgBytes) })
       },
-    }))
+    })
 
     const globalFetchHeaders: Record<string, Record<string, string>> = {}
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {

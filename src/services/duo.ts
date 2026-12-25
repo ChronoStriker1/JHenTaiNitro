@@ -295,30 +295,84 @@ export function useReaderPinchZoom(enabled: boolean, onScaleFactor: (factor: num
   }, [enabled])
 }
 
+type ScrollDirectionHandler = (direction: 'up' | 'down' | 'top') => void
+
+let nextScrollSubId = 1
+const scrollDirectionStack: Array<{ id: number; cb: ScrollDirectionHandler }> = []
+const scrollEndStack: Array<{ id: number; cb: () => void }> = []
+
+function bindTopScrollDirectionObserver(): void {
+  if (scrollDirectionStack.length === 0) {
+    try {
+      nativeDuo.stopScrollDirectionObserver()
+    } catch {}
+    return
+  }
+  try {
+    nativeDuo.startScrollDirectionObserver((dir) => {
+      if (dir !== 'up' && dir !== 'down' && dir !== 'top') return
+      const top = scrollDirectionStack[scrollDirectionStack.length - 1]
+      top?.cb(dir)
+    })
+  } catch {}
+}
+
+function bindTopScrollEndObserver(): void {
+  if (scrollEndStack.length === 0) {
+    try {
+      nativeDuo.stopScrollEndObserver()
+    } catch {}
+    return
+  }
+  try {
+    nativeDuo.startScrollEndObserver(() => {
+      const top = scrollEndStack[scrollEndStack.length - 1]
+      top?.cb()
+    })
+  } catch {}
+}
+
+export function subscribeScrollDirection(onDirection: ScrollDirectionHandler): () => void {
+  const id = nextScrollSubId++
+  scrollDirectionStack.push({ id, cb: onDirection })
+  bindTopScrollDirectionObserver()
+  return () => {
+    const idx = scrollDirectionStack.findIndex((entry) => entry.id === id)
+    if (idx === -1) return
+    const wasTop = idx === scrollDirectionStack.length - 1
+    scrollDirectionStack.splice(idx, 1)
+    if (scrollDirectionStack.length === 0 || wasTop) {
+      bindTopScrollDirectionObserver()
+    }
+  }
+}
+
+export function subscribeScrollNearBottom(onNearBottom: () => void): () => void {
+  const id = nextScrollSubId++
+  scrollEndStack.push({ id, cb: onNearBottom })
+  bindTopScrollEndObserver()
+  return () => {
+    const idx = scrollEndStack.findIndex((entry) => entry.id === id)
+    if (idx === -1) return
+    const wasTop = idx === scrollEndStack.length - 1
+    scrollEndStack.splice(idx, 1)
+    if (scrollEndStack.length === 0 || wasTop) {
+      bindTopScrollEndObserver()
+    }
+  }
+}
+
 export function useScrollDirection(
   enabled: boolean,
-  onDirection: (direction: 'up' | 'down' | 'top') => void,
+  onDirection: ScrollDirectionHandler,
 ): void {
   const cbRef = useRef(onDirection)
   cbRef.current = onDirection
   useEffect(() => {
     if (!enabled) return
-    try {
-      nativeDuo.startScrollDirectionObserver((dir) => {
-        if (dir === 'up' || dir === 'down' || dir === 'top') {
-          cbRef.current(dir)
-        }
-      })
-    } catch {
-      // ignore
-    }
-    return () => {
-      try {
-        nativeDuo.stopScrollDirectionObserver()
-      } catch {
-        // ignore
-      }
-    }
+    return subscribeScrollDirection((dir) => {
+      cbRef.current(dir)
+    })
   }, [enabled])
 }
 
@@ -327,19 +381,32 @@ export function useScrollNearBottom(enabled: boolean, onNearBottom: () => void):
   cbRef.current = onNearBottom
   useEffect(() => {
     if (!enabled) return
+    return subscribeScrollNearBottom(() => {
+      cbRef.current()
+    })
+  }, [enabled])
+}
+
+export function scrollPrimaryScrollViewToY(y: number, animated = false): void {
+  try {
+    nativeDuo.scrollPrimaryScrollViewToY(y, animated)
+  } catch {}
+}
+
+export function useScrollOffset(enabled: boolean, onOffsetY: (y: number) => void): void {
+  const cbRef = useRef(onOffsetY)
+  cbRef.current = onOffsetY
+  useEffect(() => {
+    if (!enabled) return
     try {
-      nativeDuo.startScrollEndObserver(() => {
-        cbRef.current()
+      nativeDuo.startScrollOffsetObserver((y) => {
+        cbRef.current(y)
       })
-    } catch {
-      // ignore
-    }
+    } catch {}
     return () => {
       try {
-        nativeDuo.stopScrollEndObserver()
-      } catch {
-        // ignore
-      }
+        nativeDuo.stopScrollOffsetObserver()
+      } catch {}
     }
   }, [enabled])
 }

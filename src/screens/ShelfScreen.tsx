@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigation } from 'nitro-ui-navigation'
 import { Text, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { AppScrollView, GalleryCoverCard, GlassButton, RemoteImage, TapBox, useTheme } from '../components/ui'
@@ -47,10 +47,18 @@ export function ShelfScreen() {
     return ['All', ...Array.from(groups)]
   }, [store.offlineGalleries])
 
+  const effectiveGroup = downloadGroups.includes(selectedGroup) ? selectedGroup : 'All'
+
+  useEffect(() => {
+    if (!downloadGroups.includes(selectedGroup)) {
+      setSelectedGroup('All')
+    }
+  }, [downloadGroups, selectedGroup])
+
   const filteredDownloads = useMemo(() => {
-    if (selectedGroup === 'All') return store.offlineGalleries
-    return store.offlineGalleries.filter((d) => (d.group || 'Default') === selectedGroup)
-  }, [store.offlineGalleries, selectedGroup])
+    if (effectiveGroup === 'All') return store.offlineGalleries
+    return store.offlineGalleries.filter((d) => (d.group || 'Default') === effectiveGroup)
+  }, [store.offlineGalleries, effectiveGroup])
 
   const latest = store.history[0]
   const restHistory = store.history.slice(1)
@@ -90,7 +98,7 @@ export function ShelfScreen() {
         />
       </View>
     </TapBox>
-  ) : (
+  ) : store.bookmarks.length === 0 && store.offlineGalleries.length === 0 ? (
     <View
       layout={{ padding: 24, alignItems: 'center', gap: 6 }}
       style={{ background: theme.surface, cornerRadius: 16 }}
@@ -100,6 +108,18 @@ export function ShelfScreen() {
       </Text>
       <Text fontSize={12.5} color={theme.textMuted}>
         Save galleries, download offline copies, or start reading from Browse.
+      </Text>
+    </View>
+  ) : (
+    <View
+      layout={{ padding: 20, alignItems: 'center', gap: 6 }}
+      style={{ background: theme.surface, cornerRadius: 16 }}
+    >
+      <Text fontSize={15} fontWeight="bold" color={theme.text}>
+        No recent reading history
+      </Text>
+      <Text fontSize={12.5} color={theme.textMuted}>
+        Open a saved bookmark or offline copy to resume reading here.
       </Text>
     </View>
   )
@@ -115,13 +135,13 @@ export function ShelfScreen() {
               layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
               style={{
                 cornerRadius: 10,
-                background: selectedGroup === grp ? theme.accent : theme.surfaceAlt,
+                background: effectiveGroup === grp ? theme.accent : theme.surfaceAlt,
               }}
             >
               <Text
                 fontSize={12}
                 fontWeight="semibold"
-                color={selectedGroup === grp ? theme.accentFg : theme.textMuted}
+                color={effectiveGroup === grp ? theme.accentFg : theme.textMuted}
               >
                 {grp}
               </Text>

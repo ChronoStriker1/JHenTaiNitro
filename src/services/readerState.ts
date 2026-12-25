@@ -59,3 +59,52 @@ export function shouldResolvePageIndex(
   if (resolvedUrls[idx] || failedIndices[idx] || inFlight.has(idx)) return false
   return true
 }
+
+export function findNextMissingThumbIndex(
+  thumbByIndex: ReadonlyMap<number, GalleryPageThumb>,
+  totalPages: number,
+  pageIndex: number,
+  isWebtoonMode: boolean,
+  webtoonCount: number,
+  failedIndices: Readonly<Record<number, boolean>>,
+): number | undefined {
+  if (
+    pageIndex >= 0 &&
+    pageIndex < totalPages &&
+    !thumbByIndex.has(pageIndex) &&
+    !failedIndices[pageIndex]
+  ) {
+    return pageIndex
+  }
+  if (isWebtoonMode) {
+    const end = Math.min(totalPages, webtoonCount)
+    for (let i = 0; i < end; i += 1) {
+      if (!thumbByIndex.has(i) && !failedIndices[i]) {
+        return i
+      }
+    }
+  }
+  return undefined
+}
+
+export function computeNextZoomScale(prev: number, factor: number): number {
+  const raw = Math.max(1, Math.min(3.5, Math.round(prev * factor * 100) / 100))
+  if (factor < 1 && raw < 1.06) return 1
+  return raw
+}
+
+export function getWebtoonPageOffsetY(pageIndex: number, itemHeight: number, gap: number): number {
+  return Math.max(0, pageIndex) * Math.max(1, itemHeight + gap)
+}
+
+export function getWebtoonPageIndexForOffsetY(
+  offsetY: number,
+  itemHeight: number,
+  gap: number,
+  visibleCount: number,
+): number {
+  if (visibleCount <= 0) return 0
+  const stride = Math.max(1, itemHeight + gap)
+  const idx = Math.floor((Math.max(0, offsetY) + itemHeight * 0.35) / stride)
+  return Math.max(0, Math.min(visibleCount - 1, idx))
+}

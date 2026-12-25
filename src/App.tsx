@@ -77,6 +77,25 @@ function ShelfStackScreen() {
         })}
       />
       <ShelfStack.Screen
+        name="Details"
+        component={DetailsScreen}
+        options={({ route }: any) => ({
+          title: route.params?.gallery?.title ?? 'Gallery',
+        })}
+      />
+      <ShelfStack.Screen
+        name="BrowseFeed"
+        component={BrowseScreen}
+        options={({ route }: any) => ({
+          title: route.params?.search ? `Search: ${route.params.search}` : 'Browse',
+        })}
+      />
+      <ShelfStack.Screen
+        name="Filters"
+        component={FiltersScreen}
+        options={{ title: 'Filters' }}
+      />
+      <ShelfStack.Screen
         name="GalleryDownload"
         component={GalleryDownloadScreen}
         options={{ title: 'Download & H@H' }}

@@ -2,6 +2,7 @@ import { getCookieHeaderForUrl } from './cookiePolicy'
 import { nativeOfflineFiles } from './duo'
 import {
   fetchGalleryDetail,
+  ImageLimitError,
   resolveFullImageUrl,
   type GalleryDetail,
   type GalleryPageThumb,
@@ -11,12 +12,22 @@ import {
   getOfflineGallery,
   getStoreState,
   patchOfflineGallery,
+  registerBeforeClearOfflineGalleries,
   removeOfflineGallery,
   upsertOfflineGallery,
   type OfflineGalleryRecord,
 } from './store'
 
 const activeControllers = new Map<number, { paused: boolean; cancelled: boolean }>()
+
+export function cancelAllOfflineDownloads(): void {
+  for (const ctrl of activeControllers.values()) {
+    ctrl.cancelled = true
+  }
+  activeControllers.clear()
+}
+
+registerBeforeClearOfflineGalleries(cancelAllOfflineDownloads)
 
 function padPage(idx: number): string {
   return String(idx + 1).padStart(4, '0')
@@ -30,10 +41,17 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
 
   const ctrl = { paused: false, cancelled: false }
   activeControllers.set(gid, ctrl)
+  const isCurrent = () => activeControllers.get(gid) === ctrl
+
+  const cleanupIfDeleted = () => {
+    if (!getOfflineGallery(gid)) {
+      nativeOfflineFiles.deleteDirectory(String(gid))
+    }
+  }
 
   const record = getOfflineGallery(gid)
   if (!record) {
-    activeControllers.delete(gid)
+    if (isCurrent()) activeControllers.delete(gid)
     return
   }
 
@@ -43,27 +61,39 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
     const cookieHeader = getCookieHeader()
     const settings = getStoreState().settings
 
-    // 1. Download cover if not already saved locally
     const coverRel = `${gid}/cover.jpg`
     if (record.coverUrl && !nativeOfflineFiles.exists(coverRel)) {
+      if (ctrl.cancelled || !isCurrent()) {
+        if (ctrl.cancelled) cleanupIfDeleted()
+        return
+      }
       const ok = await nativeOfflineFiles.download(
         record.coverUrl,
         coverRel,
         getCookieHeaderForUrl(record.coverUrl, cookieHeader),
       )
+      if (ctrl.cancelled) {
+        cleanupIfDeleted()
+        return
+      }
+      if (!isCurrent()) return
       if (ok) {
         patchOfflineGallery(gid, { localCoverPath: coverRel })
       }
     } else if (nativeOfflineFiles.exists(coverRel) && !record.localCoverPath) {
+      if (!isCurrent()) return
       patchOfflineGallery(gid, { localCoverPath: coverRel })
     }
 
-    // 2. Collect all page URLs (fetching remaining thumbnail pages if needed)
     let thumbs: GalleryPageThumb[] = seedDetail?.thumbnails ? [...seedDetail.thumbnails] : []
     let expectedPages = Math.max(record.pageCount, thumbs.length)
     let thumbPage = seedDetail?.loadedThumbPages ?? 0
 
     if (thumbs.length === 0) {
+      if (ctrl.paused || ctrl.cancelled || !isCurrent()) {
+        if (ctrl.cancelled) cleanupIfDeleted()
+        return
+      }
       const d = await fetchGalleryDetail({
         gid: record.gid,
         token: record.token,
@@ -72,14 +102,19 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
         redirectToEhOnFallback: settings.redirectToEhOnFallback,
         cookieHeader,
       })
+      if (ctrl.cancelled) {
+        cleanupIfDeleted()
+        return
+      }
+      if (!isCurrent()) return
       thumbs = [...d.thumbnails]
       expectedPages = Math.max(d.pageCount, thumbs.length)
       thumbPage = d.loadedThumbPages
       patchOfflineGallery(gid, { pageCount: expectedPages })
     }
 
-    while (thumbs.length < expectedPages && thumbPage < 40) {
-      if (ctrl.paused || ctrl.cancelled) break
+    while (thumbs.length < expectedPages) {
+      if (ctrl.paused || ctrl.cancelled || !isCurrent()) break
       const more = await fetchGalleryDetail({
         gid: record.gid,
         token: record.token,
@@ -88,6 +123,7 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
         redirectToEhOnFallback: settings.redirectToEhOnFallback,
         cookieHeader,
       })
+      if (ctrl.cancelled || !isCurrent()) break
       if (more.thumbnails.length === 0) break
       const seen = new Set(thumbs.map((t) => t.index))
       const added = more.thumbnails.filter((t) => !seen.has(t.index))
@@ -96,8 +132,21 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
       thumbPage += 1
     }
 
-    // 3. Download each page sequentially (gentle on E-Hentai rate limits, resumable)
+    if (ctrl.cancelled) {
+      cleanupIfDeleted()
+      return
+    }
+    if (!isCurrent()) return
+
     const latestRec = getOfflineGallery(gid)
+    const pageUrls: Record<number, string> = { ...(latestRec?.pageUrls ?? {}) }
+    for (const t of thumbs) {
+      if (t.pageUrl) pageUrls[t.index] = t.pageUrl
+    }
+    if (Object.keys(pageUrls).length > 0) {
+      patchOfflineGallery(gid, { pageUrls })
+    }
+
     const pagePaths: Record<number, string> = { ...(latestRec?.pagePaths ?? {}) }
     let completedCount = Object.keys(pagePaths).filter((k) => {
       const p = pagePaths[Number(k)]
@@ -106,12 +155,12 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
 
     for (const thumb of thumbs) {
       if (ctrl.cancelled) {
-        activeControllers.delete(gid)
+        cleanupIfDeleted()
         return
       }
+      if (!isCurrent()) return
       if (ctrl.paused) {
         patchOfflineGallery(gid, { status: 'paused', downloadedPages: completedCount, pagePaths })
-        activeControllers.delete(gid)
         return
       }
 
@@ -128,21 +177,40 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
 
       let downloaded = false
       for (let attempt = 0; attempt < 2 && !downloaded; attempt++) {
-        if (ctrl.paused || ctrl.cancelled) break
+        if (ctrl.paused || ctrl.cancelled || !isCurrent()) break
         try {
           const imgUrl = await resolveFullImageUrl(thumb.pageUrl, cookieHeader, {
             loadOriginal: settings.downloadOriginalByDefault,
             forceReload: attempt > 0,
           })
+          if (ctrl.cancelled) {
+            cleanupIfDeleted()
+            return
+          }
+          if (!isCurrent() || ctrl.paused) break
           downloaded = await nativeOfflineFiles.download(
             imgUrl,
             relPath,
             getCookieHeaderForUrl(imgUrl, cookieHeader),
           )
-        } catch {
+          if (ctrl.cancelled) {
+            cleanupIfDeleted()
+            return
+          }
+          if (!isCurrent()) return
+        } catch (err) {
+          if (err instanceof ImageLimitError) {
+            throw err
+          }
           downloaded = false
         }
       }
+
+      if (ctrl.cancelled) {
+        cleanupIfDeleted()
+        return
+      }
+      if (!isCurrent()) return
 
       if (downloaded) {
         pagePaths[thumb.index] = relPath
@@ -155,12 +223,12 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
     }
 
     if (ctrl.cancelled) {
-      activeControllers.delete(gid)
+      cleanupIfDeleted()
       return
     }
+    if (!isCurrent()) return
     if (ctrl.paused) {
       patchOfflineGallery(gid, { status: 'paused', downloadedPages: completedCount, pagePaths })
-      activeControllers.delete(gid)
       return
     }
 
@@ -176,20 +244,30 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
           : undefined,
     })
   } catch (e) {
-    if (!ctrl.cancelled) {
+    if (ctrl.cancelled) {
+      cleanupIfDeleted()
+      return
+    }
+    if (isCurrent()) {
       patchOfflineGallery(gid, {
         status: 'error',
         error: e instanceof Error ? e.message : String(e),
       })
     }
   } finally {
-    activeControllers.delete(gid)
+    if (isCurrent()) {
+      activeControllers.delete(gid)
+    }
   }
 }
 
 export function startOfflineDownload(detail: GalleryDetail, group?: string): void {
   const existing = getOfflineGallery(detail.gid)
   const targetGroup = group?.trim() || existing?.group || getStoreState().settings.defaultDownloadGroup || 'Default'
+  const seedPageUrls: Record<number, string> = { ...(existing?.pageUrls ?? {}) }
+  for (const t of detail.thumbnails) {
+    if (t.pageUrl) seedPageUrls[t.index] = t.pageUrl
+  }
 
   const record: OfflineGalleryRecord = existing
     ? {
@@ -197,6 +275,7 @@ export function startOfflineDownload(detail: GalleryDetail, group?: string): voi
         group: targetGroup,
         status: 'queued',
         error: undefined,
+        pageUrls: seedPageUrls,
       }
     : {
         gid: detail.gid,
@@ -216,6 +295,7 @@ export function startOfflineDownload(detail: GalleryDetail, group?: string): voi
         downloadedPages: 0,
         addedAt: Date.now(),
         pagePaths: {},
+        pageUrls: seedPageUrls,
         tags: detail.tags,
         tagsByNamespace: detail.tagsByNamespace,
       }

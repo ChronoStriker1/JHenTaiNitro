@@ -222,14 +222,16 @@ export function countActiveFilters(f: SearchFilters): number {
 
 function decodeEntities(input: string): string {
   return input
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
+    .replace(/&(amp|lt|gt|quot|#0?39|#x([0-9a-fA-F]+)|#(\d+));/g, (match, name, hex, dec) => {
+      if (name === 'amp') return '&'
+      if (name === 'lt') return '<'
+      if (name === 'gt') return '>'
+      if (name === 'quot') return '"'
+      if (name === '#039' || name === '#39') return "'"
+      const code = hex ? parseInt(hex, 16) : parseInt(dec, 10)
+      if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return match
+      return String.fromCodePoint(code)
+    })
     .trim()
 }
 
@@ -266,6 +268,58 @@ function baseOrigin(useEx: boolean): string {
     return customOriginOverride
   }
   return useEx ? 'https://exhentai.org' : 'https://e-hentai.org'
+}
+
+function isAllowedSiteUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    const host = parsed.hostname.toLowerCase()
+    if (parsed.protocol === 'https:' && (host === 'e-hentai.org' || host === 'exhentai.org')) {
+      return true
+    }
+    if (customOriginOverride && /^https?:\/\//i.test(customOriginOverride)) {
+      const custom = new URL(customOriginOverride)
+      if (parsed.origin === custom.origin) {
+        return true
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+function rewriteSiteUrl(rawUrl: string): string {
+  if (!customOriginOverride || !/^https?:\/\//i.test(customOriginOverride)) {
+    return rawUrl
+  }
+  try {
+    const parsed = new URL(rawUrl)
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'e-hentai.org' || host === 'exhentai.org') {
+      const custom = new URL(customOriginOverride)
+      return `${custom.origin}${parsed.pathname}${parsed.search}${parsed.hash}`
+    }
+  } catch {
+    return rawUrl
+  }
+  return rawUrl
+}
+
+export class ImageLimitError extends Error {
+  constructor(message = 'E-Hentai image viewing limit reached (509.gif).') {
+    super(message)
+    this.name = 'ImageLimitError'
+  }
+}
+
+export function isImageLimitUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return /\/509s?\.gif$/i.test(parsed.pathname)
+  } catch {
+    return /\/509s?\.gif(?:$|[?#])/i.test(rawUrl)
+  }
 }
 
 function uint8ArrayToBase64(bytes: Uint8Array): string {
@@ -364,7 +418,7 @@ export async function fetchFeed(params: {
   if (params.source === 'ranklist' && fullSearch.length === 0 && !hasFilters) {
     const tl = RANKLIST_TL[params.ranklistType ?? 'yesterday']
     const pageNum = params.nextGid ? Math.max(0, parseInt(params.nextGid, 10) || 0) : 0
-    const url = `https://e-hentai.org/toplist.php?tl=${tl}${pageNum > 0 ? `&p=${pageNum}` : ''}`
+    const url = `${baseOrigin(false)}/toplist.php?tl=${tl}${pageNum > 0 ? `&p=${pageNum}` : ''}`
     const html = await fetchHtml(url, params.cookieHeader)
     const parsed = parseGalleryListHtml(html)
     const hasNextPage = html.includes(`toplist.php?tl=${tl}&amp;p=${pageNum + 1}`) || pageNum < 199
@@ -449,11 +503,9 @@ export function parseGalleryListHtml(html: string): GalleryFeedResult {
   for (const block of blocks) {
     const urlMatch = block.match(/(https?:\/\/[^"'\s<>]+\/g\/(\d+)\/([0-9a-f]+)\/)/i)
     if (!urlMatch) continue
-    const galleryUrl = urlMatch[1]
-    const matchesAllowedOrigin =
-      /^https:\/\/e[x-]hentai\.org\//i.test(galleryUrl) ||
-      (customOriginOverride.length > 0 && galleryUrl.startsWith(`${customOriginOverride}/`))
-    if (!matchesAllowedOrigin) continue
+    const rawGalleryUrl = urlMatch[1]
+    if (!isAllowedSiteUrl(rawGalleryUrl)) continue
+    const galleryUrl = rewriteSiteUrl(rawGalleryUrl)
     const gid = parseInt(urlMatch[2], 10)
     if (seen.has(gid)) continue
     seen.add(gid)
@@ -620,8 +672,10 @@ export function parseGalleryDetailHtml(
     html.match(/var\s+average_rating\s*=\s*([0-9.]+)/i)
   const rating = ratingMatch ? parseFloat(ratingMatch[1]) : 0
 
-  const archiveMatch = html.match(/(https:\/\/e[x-]hentai\.org\/archiver\.php\?[^'"\s)]+)/i)
-  const archiveUrl = archiveMatch ? decodeEntities(archiveMatch[1]) : undefined
+  const archiveMatch = html.match(/(https?:\/\/[^"'\s)<>]+\/archiver\.php\?[^'"\s)<>]+)/i)
+  const rawArchiveUrl = archiveMatch ? decodeEntities(archiveMatch[1]) : undefined
+  const archiveUrl =
+    rawArchiveUrl && isAllowedSiteUrl(rawArchiveUrl) ? rewriteSiteUrl(rawArchiveUrl) : undefined
 
   const apiUidMatch = html.match(/var\s+apiuid\s*=\s*(\d+)/i)
   const apiKeyMatch = html.match(/var\s+apikey\s*=\s*["']([^"']+)["']/i)
@@ -632,16 +686,20 @@ export function parseGalleryDetailHtml(
   const torrentCount = torrentCountMatch ? parseInt(torrentCountMatch[1], 10) : 0
 
   const parentMatch = html.match(/Parent:<\/td><td class="gdt2"><a[^>]+href="([^"]+)"/i)
-  const parentUrl = parentMatch ? decodeEntities(parentMatch[1]) : undefined
+  const rawParentUrl = parentMatch ? decodeEntities(parentMatch[1]) : undefined
+  const parentUrl =
+    rawParentUrl && isAllowedSiteUrl(rawParentUrl) ? rewriteSiteUrl(rawParentUrl) : rawParentUrl
 
   const newerVersions: GalleryVersionLink[] = []
   const gndMatch = html.match(/id="gnd"[^>]*>([\s\S]*?)<\/div>/i)
   if (gndMatch) {
-    const nvRegex = /<a[^>]+href="(https?:\/\/e[x-]hentai\.org\/g\/(\d+)\/([0-9a-f]+)\/?)"[^>]*>([\s\S]*?)<\/a>(?:,\s*added\s*([^<]+))?/gi
+    const nvRegex = /<a[^>]+href="(https?:\/\/[^"\s<>]+\/g\/(\d+)\/([0-9a-f]+)\/?)"[^>]*>([\s\S]*?)<\/a>(?:,\s*added\s*([^<]+))?/gi
     let nm: RegExpExecArray | null
     while ((nm = nvRegex.exec(gndMatch[1])) !== null) {
+      const nvUrl = decodeEntities(nm[1])
+      if (!isAllowedSiteUrl(nvUrl)) continue
       newerVersions.push({
-        url: decodeEntities(nm[1]),
+        url: rewriteSiteUrl(nvUrl),
         gid: parseInt(nm[2], 10),
         token: nm[3],
         title: stripTags(nm[4]).trim(),
@@ -765,11 +823,9 @@ export function parseThumbnailsFromHtml(html: string): GalleryPageThumb[] {
   const anchorRegex = /<a[^>]+href="(https?:\/\/[^"\s]+\/s\/[0-9a-f]+\/\d+-(\d+))"[^>]*>([\s\S]*?)<\/a>/gi
   let m: RegExpExecArray | null
   while ((m = anchorRegex.exec(section)) !== null) {
-    const pageUrl = decodeEntities(m[1])
-    const matchesAllowedOrigin =
-      /^https:\/\/e[x-]hentai\.org\//i.test(pageUrl) ||
-      (customOriginOverride.length > 0 && pageUrl.startsWith(`${customOriginOverride}/`))
-    if (!matchesAllowedOrigin) continue
+    const rawPageUrl = decodeEntities(m[1])
+    if (!isAllowedSiteUrl(rawPageUrl)) continue
+    const pageUrl = rewriteSiteUrl(rawPageUrl)
     const pageNum = parseInt(m[2], 10)
     if (seenPages.has(pageNum)) continue
     seenPages.add(pageNum)
@@ -808,17 +864,21 @@ export async function resolveFullImageUrl(
   cookieHeader?: string,
   opts?: { loadOriginal?: boolean; forceReload?: boolean },
 ): Promise<string> {
-  const cacheKey = opts?.loadOriginal ? `orig:${pageUrl}` : pageUrl
+  const targetPageUrl = rewriteSiteUrl(pageUrl)
+  const cacheKey = opts?.loadOriginal ? `orig:${targetPageUrl}` : targetPageUrl
   if (!opts?.forceReload) {
     const cached = resolvedImageUrlCache.get(cacheKey)
     if (cached) return cached
   }
 
-  const html = await fetchHtml(pageUrl, cookieHeader)
+  const html = await fetchHtml(targetPageUrl, cookieHeader)
   if (opts?.loadOriginal) {
     const origMatch = html.match(/<a[^>]+href="(https?:\/\/[^"]+fullimg[^"]+)"/i)
     if (origMatch) {
-      const origUrl = decodeEntities(origMatch[1])
+      const origUrl = rewriteSiteUrl(decodeEntities(origMatch[1]))
+      if (isImageLimitUrl(origUrl)) {
+        throw new ImageLimitError()
+      }
       resolvedImageUrlCache.set(cacheKey, origUrl)
       return origUrl
     }
@@ -830,6 +890,9 @@ export async function resolveFullImageUrl(
     throw new Error('Could not find image URL on page')
   }
   const imageUrl = decodeEntities(match[1])
+  if (isImageLimitUrl(imageUrl)) {
+    throw new ImageLimitError()
+  }
   resolvedImageUrlCache.set(cacheKey, imageUrl)
   return imageUrl
 }
@@ -1349,9 +1412,12 @@ export async function searchByImageBase64(params: {
     offset += p.length
   }
 
-  const endpoint = params.useEx
-    ? 'https://exhentai.org/upld/image_lookup.php'
-    : 'https://upld.e-hentai.org/image_lookup.php'
+  const endpoint =
+    customOriginOverride && /^https?:\/\//i.test(customOriginOverride)
+      ? `${customOriginOverride}/upld/image_lookup.php`
+      : params.useEx
+        ? 'https://exhentai.org/upld/image_lookup.php'
+        : 'https://upld.e-hentai.org/image_lookup.php'
   const contentType = `multipart/form-data; boundary=${boundary}`
 
   if (canSendCookiesToUrl(endpoint, customOriginOverride)) {
@@ -1551,11 +1617,36 @@ export function formatTagForSearch(tag: string, operator = ''): string {
   const colon = tag.indexOf(':')
   if (colon > 0) {
     const ns = tag.slice(0, colon)
-    const name = tag.slice(colon + 1)
-    if (name.includes(' ')) {
-      return `${operator}${ns}:"${name}$"`
+    const rawName = tag.slice(colon + 1).trim()
+    const unquoted =
+      rawName.startsWith('"') && rawName.endsWith('"') ? rawName.slice(1, -1) : rawName
+    const cleanName = unquoted.endsWith('$') ? unquoted.slice(0, -1) : unquoted
+    if (cleanName.includes(' ')) {
+      return `${operator}${ns}:"${cleanName}$"`
     }
-    return `${operator}${ns}:${name}$`
+    return `${operator}${ns}:${cleanName}$`
   }
-  return tag.includes(' ') ? `${operator}"${tag}"` : `${operator}${tag}`
+  const unquoted = tag.startsWith('"') && tag.endsWith('"') ? tag.slice(1, -1) : tag
+  return unquoted.includes(' ') ? `${operator}"${unquoted}"` : `${operator}${unquoted}`
+}
+
+export function extractTagsFromSearchHistory(history: readonly string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const tokenRegex = /[-~]?([a-z]+):(?:"([^"]+)"|([^\s]+))/gi
+  for (const entry of history) {
+    let m: RegExpExecArray | null
+    tokenRegex.lastIndex = 0
+    while ((m = tokenRegex.exec(entry)) !== null) {
+      const ns = m[1].toLowerCase()
+      const rawVal = (m[2] ?? m[3] ?? '').replace(/\$$/, '').trim()
+      if (!rawVal) continue
+      const full = `${ns}:${rawVal}`
+      const key = full.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(full)
+    }
+  }
+  return out
 }

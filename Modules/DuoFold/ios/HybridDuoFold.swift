@@ -24,6 +24,12 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   private var scrollDirAnchorY: CGFloat = 0
   private var scrollDirLastY: CGFloat = 0
   private var scrollDirState: String = "top"
+  private var scrollOffsetCallback: (any Callback<Double, Void>)?
+  private var scrollOffsetTimer: Timer?
+  private weak var scrollOffsetController: UIViewController?
+  private weak var scrollOffsetScrollView: UIScrollView?
+  private var scrollOffsetLastY: CGFloat = -1
+  private var scrollRequestGen: Int = 0
   private var appearanceMode: String = "system"
   private let defaults = UserDefaults.standard
   private let prefix = "jhentai_nitro_"
@@ -180,8 +186,13 @@ final class HybridDuoFold: HybridDuoFoldSpec {
       guard let self else { return }
       self.scrollPollTimer?.invalidate()
       let topVC = self.activeWindow().flatMap { self.activeVisibleViewController(in: $0) }
-      self.scrollEndController = topVC
-      self.scrollEndScrollView = topVC.flatMap { self.primaryVerticalScrollView(in: $0.view) }
+      if let vc = topVC, !vc.isBeingDismissed, !vc.isMovingFromParent {
+        self.scrollEndController = vc
+        self.scrollEndScrollView = self.primaryVerticalScrollView(in: vc.view)
+      } else {
+        self.scrollEndController = nil
+        self.scrollEndScrollView = nil
+      }
       let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated {
           self?.checkScrollNearBottom()
@@ -271,8 +282,15 @@ final class HybridDuoFold: HybridDuoFoldSpec {
         guard status == .authorized || status == .limited else {
           return "Error: Photos permission denied. Enable Photos access in iOS Settings."
         }
-        try await PHPhotoLibrary.shared().performChanges {
-          PHAssetChangeRequest.creationRequestForAsset(from: image)
+        do {
+          try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, data: data, options: nil)
+          }
+        } catch {
+          try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.creationRequestForAsset(from: image)
+          }
         }
         return "Saved to Photos"
       } catch {
@@ -448,10 +466,107 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     }
   }
 
+  func scrollPrimaryScrollViewToY(y: Double, animated: Bool) throws {
+    let targetY = max(0, CGFloat(y))
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.scrollRequestGen += 1
+      let gen = self.scrollRequestGen
+      self.applyScrollToY(targetY, animated: animated, attemptsLeft: 8, generation: gen)
+    }
+  }
+
+  @MainActor
+  private func applyScrollToY(_ targetY: CGFloat, animated: Bool, attemptsLeft: Int, generation: Int) {
+    guard generation == scrollRequestGen else { return }
+    guard let window = activeWindow(),
+          let topVC = activeVisibleViewController(in: window),
+          let sv = primaryVerticalScrollView(in: topVC.view) else {
+      if attemptsLeft > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+          self?.applyScrollToY(targetY, animated: animated, attemptsLeft: attemptsLeft - 1, generation: generation)
+        }
+      }
+      return
+    }
+    let minOffset = -sv.adjustedContentInset.top
+    let maxOffset = max(minOffset, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+    let wanted = max(minOffset, targetY - sv.adjustedContentInset.top)
+    let clamped = min(maxOffset, wanted)
+    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: clamped), animated: animated)
+    if (maxOffset <= minOffset + 1 || wanted > maxOffset + 1) && attemptsLeft > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+        self?.applyScrollToY(targetY, animated: animated, attemptsLeft: attemptsLeft - 1, generation: generation)
+      }
+    }
+  }
+
+  func startScrollOffsetObserver(onOffsetY: any Callback<Double, Void>) throws {
+    self.scrollOffsetCallback = onOffsetY
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.scrollOffsetTimer?.invalidate()
+      self.scrollOffsetLastY = -1
+      let topVC = self.activeWindow().flatMap { self.activeVisibleViewController(in: $0) }
+      if let vc = topVC, !vc.isBeingDismissed, !vc.isMovingFromParent {
+        self.scrollOffsetController = vc
+        self.scrollOffsetScrollView = self.primaryVerticalScrollView(in: vc.view)
+      } else {
+        self.scrollOffsetController = nil
+        self.scrollOffsetScrollView = nil
+      }
+      let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.pollScrollOffset()
+        }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.scrollOffsetTimer = timer
+    }
+  }
+
+  func stopScrollOffsetObserver() throws {
+    self.scrollOffsetCallback = nil
+    DispatchQueue.main.async { [weak self] in
+      self?.scrollOffsetTimer?.invalidate()
+      self?.scrollOffsetTimer = nil
+      self?.scrollOffsetController = nil
+      self?.scrollOffsetScrollView = nil
+      self?.scrollOffsetLastY = -1
+    }
+  }
+
+  @MainActor
+  private func pollScrollOffset() {
+    guard let callback = scrollOffsetCallback, let window = activeWindow() else { return }
+    guard let topVC = activeVisibleViewController(in: window) else { return }
+    if scrollOffsetController == nil {
+      scrollOffsetController = topVC
+    }
+    guard let boundVC = scrollOffsetController, topVC === boundVC else { return }
+    let targetSV: UIScrollView?
+    if let boundSV = scrollOffsetScrollView,
+       boundSV.window === window,
+       boundSV.isDescendant(of: boundVC.view) {
+      targetSV = boundSV
+    } else {
+      let resolved = primaryVerticalScrollView(in: boundVC.view)
+      scrollOffsetScrollView = resolved
+      targetSV = resolved
+    }
+    guard let sv = targetSV, isEffectivelyVisible(sv, in: window) else { return }
+    let y = max(0, sv.contentOffset.y + sv.adjustedContentInset.top)
+    if scrollOffsetLastY < 0 || abs(y - scrollOffsetLastY) >= 2 {
+      scrollOffsetLastY = y
+      try? callback.callSync(Double(y))
+    }
+  }
+
   @MainActor
   private func pollScrollDirection() {
     guard let callback = scrollDirCallback, let window = activeWindow() else { return }
-    guard let sv = primaryVerticalScrollView(in: window) else { return }
+    guard let topVC = activeVisibleViewController(in: window),
+          let sv = primaryVerticalScrollView(in: topVC.view) else { return }
 
     let viewId = ObjectIdentifier(sv)
     let y = sv.contentOffset.y + sv.adjustedContentInset.top
@@ -895,8 +1010,7 @@ private final class DuoKeyboardDismissHelper: NSObject, UIGestureRecognizerDeleg
         textField.autocorrectionType = .no
         changed = true
       }
-    } else if placeholder.contains("required") || placeholder.contains("optional") {
-      // Cookie inputs: disable autocapitalization/autocorrection for hex hashes
+    } else if placeholder == "required" || placeholder == "optional (leave blank to retrieve automatically)" {
       if textField.autocapitalizationType != .none {
         textField.autocapitalizationType = .none
         textField.autocorrectionType = .no
@@ -1668,8 +1782,15 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
     guard !didFinish else { return }
     didFinish = true
     if shouldDismiss {
-      dismiss(animated: true) {
-        self.onFinish(result)
+      let presenter = navigationController?.presentingViewController ?? presentingViewController
+      if let presenter {
+        presenter.dismiss(animated: true) {
+          self.onFinish(result)
+        }
+      } else {
+        dismiss(animated: true) {
+          self.onFinish(result)
+        }
       }
     } else {
       onFinish(result)
@@ -1858,14 +1979,20 @@ private final class DuoReaderPinchHelper: NSObject, UIGestureRecognizerDelegate 
   }
 
   @objc private func handlePinch(_ gr: UIPinchGestureRecognizer) {
+    if gr.state == .began {
+      lastEmit = 0
+      return
+    }
     if gr.state == .changed || gr.state == .ended {
       let now = Date().timeIntervalSince1970
       if gr.state == .changed && now - lastEmit < 0.05 { return }
-      lastEmit = now
       let factor = Double(gr.scale)
-      gr.scale = 1.0
       if abs(factor - 1.0) > 0.015 {
+        lastEmit = now
+        gr.scale = 1.0
         onScaleChange(factor)
+      } else if gr.state == .ended {
+        gr.scale = 1.0
       }
     }
   }
