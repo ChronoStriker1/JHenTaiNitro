@@ -9,7 +9,24 @@ import {
 } from 'app-duofold'
 import { getAllowedCustomOrigin, getCookieHeaderForUrl } from './cookiePolicy'
 
-const nativeDuo = new DuoFold()
+let cachedDuoClass: typeof DuoFold | undefined
+let cachedNativeDuo: DuoFold | undefined
+
+function getNativeDuo(): DuoFold {
+  if (!cachedNativeDuo || cachedDuoClass !== DuoFold) {
+    cachedDuoClass = DuoFold
+    cachedNativeDuo = new DuoFold()
+  }
+  return cachedNativeDuo
+}
+
+const nativeDuo = new Proxy({} as DuoFold, {
+  get(_target, prop) {
+    const instance = getNativeDuo() as any
+    const val = instance[prop]
+    return typeof val === 'function' ? val.bind(instance) : val
+  },
+})
 
 export type { IgneousResult, LoginCookieResult, ScopedHttpResponse }
 

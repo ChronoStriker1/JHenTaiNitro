@@ -5,6 +5,7 @@ import type { GalleryPageThumb } from './ehApi'
 
 const loaderCache = new Map<string, ImageLoader>()
 const spriteImagePromises = new Map<string, Promise<NativeImage>>()
+const MAX_SPRITE_STRIP_CACHE = 40
 let activeCookieHeader = ''
 let maxImageRetries = 2
 
@@ -65,8 +66,20 @@ export function getThumbImageLoader(thumb: GalleryPageThumb): ImageLoader | unde
     async () => {
       let stripPromise = spriteImagePromises.get(thumb.thumbUrl)
       if (!stripPromise) {
-        stripPromise = getRemoteImageLoader(thumb.thumbUrl).loadImage()
-        spriteImagePromises.set(thumb.thumbUrl, stripPromise)
+        const created = getRemoteImageLoader(thumb.thumbUrl)
+          .loadImage()
+          .catch((err) => {
+            if (spriteImagePromises.get(thumb.thumbUrl) === created) {
+              spriteImagePromises.delete(thumb.thumbUrl)
+            }
+            throw err
+          })
+        if (spriteImagePromises.size >= MAX_SPRITE_STRIP_CACHE) {
+          const firstKey = spriteImagePromises.keys().next().value
+          if (firstKey) spriteImagePromises.delete(firstKey)
+        }
+        spriteImagePromises.set(thumb.thumbUrl, created)
+        stripPromise = created
       }
       const strip = await stripPromise
       const clampedStart = Math.max(0, Math.min(startX, Math.max(0, strip.width - 1)))
