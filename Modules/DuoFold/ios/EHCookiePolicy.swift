@@ -10,6 +10,14 @@ enum EHCookiePolicy {
   private static let userAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
 
+  private static let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieAcceptPolicy = .never
+    config.httpShouldSetCookies = false
+    config.httpCookieStorage = nil
+    return URLSession(configuration: config)
+  }()
+
   #if JHENTAI_COOKIE_REDIRECT_TEST
   static var testAllowedHostOverride: String?
   #endif
@@ -71,17 +79,10 @@ enum EHCookiePolicy {
     allowedOrigin: String? = nil,
     timeout: TimeInterval = 30
   ) async throws -> (Data, URLResponse) {
-    let config = URLSessionConfiguration.ephemeral
-    config.httpCookieAcceptPolicy = .never
-    config.httpShouldSetCookies = false
-    config.httpCookieStorage = nil
-    config.timeoutIntervalForRequest = timeout
     let delegate = SafeCookieRedirectDelegate(
       cookieHeader: cookieHeader,
       allowedOrigin: allowedOrigin
     )
-    let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
 
     var req = URLRequest(url: url)
     req.httpMethod = method.isEmpty ? "GET" : method
@@ -99,7 +100,7 @@ enum EHCookiePolicy {
     if !cookieHeader.isEmpty && allowsCookies(for: url, allowedOrigin: allowedOrigin) {
       req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
     }
-    return try await session.data(for: req)
+    return try await session.data(for: req, delegate: delegate)
   }
 
   static func fetchScopedHttp(
