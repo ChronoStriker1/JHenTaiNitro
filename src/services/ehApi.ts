@@ -1,4 +1,5 @@
 import { canSendCookiesToUrl, getCookieHeaderForUrl } from './cookiePolicy'
+import { fetchScopedHttp } from './duo'
 
 export interface GallerySummary {
   gid: number
@@ -266,23 +267,59 @@ function baseOrigin(useEx: boolean): string {
   return useEx ? 'https://exhentai.org' : 'https://e-hentai.org'
 }
 
-async function fetchHtml(url: string, cookieHeader?: string): Promise<string> {
-  const headers: Record<string, string> = {
-    'User-Agent':
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0
+    const triple = (a << 16) | (b << 8) | c
+    out += chars[(triple >> 18) & 0x3f]
+    out += chars[(triple >> 12) & 0x3f]
+    out += i + 1 < bytes.length ? chars[(triple >> 6) & 0x3f] : '='
+    out += i + 2 < bytes.length ? chars[triple & 0x3f] : '='
   }
-  if (canSendCookiesToUrl(url, customOriginOverride)) {
-    const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader, customOriginOverride)
-    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
-  }
+  return out
+}
 
-  const res = await fetch(url, { headers })
-  if (!res.ok) {
-    throw new Error(`Request failed (${res.status})`)
+function base64ToUtf8(base64: string): string {
+  return new TextDecoder().decode(base64ToUint8Array(base64))
+}
+
+function utf8ToBase64(text: string): string {
+  return uint8ArrayToBase64(new TextEncoder().encode(text))
+}
+
+async function fetchHtml(url: string, cookieHeader?: string): Promise<string> {
+  const accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+  let text: string
+  if (canSendCookiesToUrl(url)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader)
+    const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+    const res = await fetchScopedHttp({
+      url,
+      method: 'GET',
+      accept,
+      cookieHeader: fullCookie,
+    })
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Request failed (${res.status})`)
+    }
+    text = base64ToUtf8(res.bodyBase64)
+  } else {
+    const headers: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+      Accept: accept,
+    }
+    const res = await fetch(url, { headers })
+    if (!res.ok) {
+      throw new Error(`Request failed (${res.status})`)
+    }
+    text = await res.text()
   }
-  const text = await res.text()
   if (text.length < 200 && url.includes('exhentai.org')) {
     throw new Error('ExHentai returned empty response. Check your cookies in Settings.')
   }
@@ -408,14 +445,18 @@ export function parseGalleryListHtml(html: string): GalleryFeedResult {
   )
 
   for (const block of blocks) {
-    const urlMatch = block.match(/https:\/\/e[x-]hentai\.org\/g\/(\d+)\/([0-9a-f]+)\//i)
+    const urlMatch = block.match(/(https?:\/\/[^"'\s<>]+\/g\/(\d+)\/([0-9a-f]+)\/)/i)
     if (!urlMatch) continue
-    const gid = parseInt(urlMatch[1], 10)
+    const galleryUrl = urlMatch[1]
+    const matchesAllowedOrigin =
+      /^https:\/\/e[x-]hentai\.org\//i.test(galleryUrl) ||
+      (customOriginOverride.length > 0 && galleryUrl.startsWith(`${customOriginOverride}/`))
+    if (!matchesAllowedOrigin) continue
+    const gid = parseInt(urlMatch[2], 10)
     if (seen.has(gid)) continue
     seen.add(gid)
 
-    const token = urlMatch[2]
-    const galleryUrl = urlMatch[0]
+    const token = urlMatch[3]
 
     // Match glink anywhere in class list (e.g. class="glink", class="gl4t glname glink", class="glname glink")
     const titleMatch =
@@ -719,10 +760,14 @@ export function parseThumbnailsFromHtml(html: string): GalleryPageThumb[] {
 
   const thumbs: GalleryPageThumb[] = []
   const seenPages = new Set<number>()
-  const anchorRegex = /<a[^>]+href="(https:\/\/e[x-]hentai\.org\/s\/[0-9a-f]+\/\d+-(\d+))"[^>]*>([\s\S]*?)<\/a>/gi
+  const anchorRegex = /<a[^>]+href="(https?:\/\/[^"\s]+\/s\/[0-9a-f]+\/\d+-(\d+))"[^>]*>([\s\S]*?)<\/a>/gi
   let m: RegExpExecArray | null
   while ((m = anchorRegex.exec(section)) !== null) {
     const pageUrl = decodeEntities(m[1])
+    const matchesAllowedOrigin =
+      /^https:\/\/e[x-]hentai\.org\//i.test(pageUrl) ||
+      (customOriginOverride.length > 0 && pageUrl.startsWith(`${customOriginOverride}/`))
+    if (!matchesAllowedOrigin) continue
     const pageNum = parseInt(m[2], 10)
     if (seenPages.has(pageNum)) continue
     seenPages.add(pageNum)
@@ -792,21 +837,36 @@ async function postFormHtml(
   form: Record<string, string>,
   cookieHeader?: string,
 ): Promise<string> {
-  const headers: Record<string, string> = {
-    'User-Agent':
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Content-Type': 'application/x-www-form-urlencoded',
-  }
-  if (canSendCookiesToUrl(url, customOriginOverride)) {
-    const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader, customOriginOverride)
-    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
-  }
+  const accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+  const contentType = 'application/x-www-form-urlencoded'
   const body = Object.entries(form)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&')
 
+  if (canSendCookiesToUrl(url)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader)
+    const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+    const res = await fetchScopedHttp({
+      url,
+      method: 'POST',
+      contentType,
+      accept,
+      bodyBase64: utf8ToBase64(body),
+      cookieHeader: fullCookie,
+    })
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Request failed (${res.status})`)
+    }
+    return base64ToUtf8(res.bodyBase64)
+  }
+
+  const headers: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    Accept: accept,
+    'Content-Type': contentType,
+  }
   const res = await fetch(url, { method: 'POST', headers, body })
   if (!res.ok) {
     throw new Error(`Request failed (${res.status})`)
@@ -942,23 +1002,37 @@ async function postJsonApi(
   cookieHeader?: string,
 ): Promise<any> {
   const origin = baseOrigin(useEx)
+  const apiUrl = `${origin}/api.php`
+  const bodyText = JSON.stringify(payload)
+
+  if (canSendCookiesToUrl(apiUrl)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(apiUrl, cookieHeader)
+    const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+    const res = await fetchScopedHttp({
+      url: apiUrl,
+      method: 'POST',
+      contentType: 'application/json',
+      accept: 'application/json',
+      bodyBase64: utf8ToBase64(bodyText),
+      cookieHeader: fullCookie,
+    })
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`API request failed (${res.status})`)
+    }
+    return JSON.parse(base64ToUtf8(res.bodyBase64))
+  }
+
   const headers: Record<string, string> = {
     'User-Agent':
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
     'Content-Type': 'application/json',
     Accept: 'application/json',
   }
-  const apiUrl = `${origin}/api.php`
-  if (canSendCookiesToUrl(apiUrl, customOriginOverride)) {
-    const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(apiUrl, cookieHeader, customOriginOverride)
-    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
-  }
-
   const res = await fetch(apiUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: bodyText,
   })
   if (!res.ok) {
     throw new Error(`API request failed (${res.status})`)
@@ -1274,17 +1348,30 @@ export async function searchByImageBase64(params: {
   const endpoint = params.useEx
     ? 'https://exhentai.org/upld/image_lookup.php'
     : 'https://upld.e-hentai.org/image_lookup.php'
+  const contentType = `multipart/form-data; boundary=${boundary}`
+
+  if (canSendCookiesToUrl(endpoint)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(endpoint, params.cookieHeader)
+    const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+    const res = await fetchScopedHttp({
+      url: endpoint,
+      method: 'POST',
+      contentType,
+      bodyBase64: uint8ArrayToBase64(body),
+      cookieHeader: fullCookie,
+    })
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`Image search failed (${res.status})`)
+    }
+    return parseGalleryListHtml(base64ToUtf8(res.bodyBase64))
+  }
+
   const headers: Record<string, string> = {
     'User-Agent':
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
-    'Content-Type': `multipart/form-data; boundary=${boundary}`,
+    'Content-Type': contentType,
   }
-  if (canSendCookiesToUrl(endpoint, customOriginOverride)) {
-    const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(endpoint, params.cookieHeader, customOriginOverride)
-    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
-  }
-
   const res = await fetch(endpoint, { method: 'POST', headers, body })
   if (!res.ok) {
     throw new Error(`Image search failed (${res.status})`)

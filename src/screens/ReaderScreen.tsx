@@ -114,6 +114,7 @@ export function ReaderScreen() {
   const [thumbsPerPage, setThumbsPerPage] = useState<number>(() =>
     computeThumbsPerPage(initialDetail.thumbnails, initialDetail.loadedThumbPages),
   )
+  const [thumbRetryNonce, setThumbRetryNonce] = useState<number>(0)
   const [zoomScale, setZoomScale] = useState<number>(1)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [webtoonCount, setWebtoonCount] = useState<number>(Math.max(12, initialIndex + 10))
@@ -196,7 +197,7 @@ export function ReaderScreen() {
   useEffect(() => {
     if (thumbByIndex.has(pageIndex)) return
     const targetThumbPage = getTargetThumbPage(pageIndex, thumbsPerPage)
-    const attemptKey = `${detail.gid}:${store.settings.useExHentai}:${pageIndex}`
+    const attemptKey = `${detail.gid}:${store.settings.useExHentai}:${pageIndex}:${thumbRetryNonce}`
     if (attemptedThumbPagesRef.current.key !== attemptKey) {
       attemptedThumbPagesRef.current = { key: attemptKey, pages: new Set() }
     }
@@ -211,7 +212,7 @@ export function ReaderScreen() {
       cookieHeader: getCookieHeader(),
     })
       .then((res) => {
-        if (cancelled) return
+        if (cancelled || !mountedRef.current) return
         const detectedPerPage = inferBatchSizeFromResponse(
           res.thumbnails,
           targetThumbPage,
@@ -221,12 +222,19 @@ export function ReaderScreen() {
           setThumbsPerPage(detectedPerPage)
         }
         setDetail((prev) => mergeGalleryThumbnails(prev, res.thumbnails))
+        const containsPage = res.thumbnails.some((t) => t.index === pageIndex)
+        if (!containsPage && detectedPerPage === thumbsPerPage) {
+          setFailedIndices((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }))
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (cancelled || !mountedRef.current) return
+        setFailedIndices((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }))
+      })
     return () => {
       cancelled = true
     }
-  }, [pageIndex, thumbByIndex, detail.gid, detail.token, thumbsPerPage, store.settings.useExHentai])
+  }, [pageIndex, thumbByIndex, detail.gid, detail.token, thumbsPerPage, store.settings.useExHentai, thumbRetryNonce])
 
   // Compute current visible page(s)
   const spreads = useMemo(() => buildSpreadPairs(totalPages, firstPageAlone), [totalPages, firstPageAlone])
@@ -299,14 +307,21 @@ export function ReaderScreen() {
     detail.gid,
   ])
 
-  const retryFailedPage = useCallback((idx: number) => {
-    setFailedIndices((prev) => {
-      if (!prev[idx]) return prev
-      const next = { ...prev }
-      delete next[idx]
-      return next
-    })
-  }, [])
+  const retryFailedPage = useCallback(
+    (idx: number) => {
+      setFailedIndices((prev) => {
+        if (!prev[idx]) return prev
+        const next = { ...prev }
+        delete next[idx]
+        return next
+      })
+      if (!thumbByIndex.has(idx)) {
+        attemptedThumbPagesRef.current = { key: '', pages: new Set() }
+        setThumbRetryNonce((n) => n + 1)
+      }
+    },
+    [thumbByIndex],
+  )
 
   const goNext = useCallback(() => {
     if (isBookMode) {

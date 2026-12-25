@@ -4,13 +4,14 @@ import {
   type FoldRect,
   type IgneousResult,
   type LoginCookieResult,
+  type ScopedHttpResponse,
   type ScreenMetrics,
 } from 'app-duofold'
 import { getCookieHeaderForUrl } from './cookiePolicy'
 
 const nativeDuo = new DuoFold()
 
-export type { IgneousResult, LoginCookieResult }
+export type { IgneousResult, LoginCookieResult, ScopedHttpResponse }
 
 export interface DuoLayoutState {
   width: number
@@ -186,6 +187,25 @@ export async function saveImageToPhotos(imageUrl: string, cookieHeader: string):
   } catch (e) {
     return `Error: ${e instanceof Error ? e.message : String(e)}`
   }
+}
+
+export async function fetchScopedHttp(params: {
+  url: string
+  method?: string
+  contentType?: string
+  accept?: string
+  bodyBase64?: string
+  cookieHeader: string
+}): Promise<ScopedHttpResponse> {
+  const scopedCookie = getCookieHeaderForUrl(params.url, params.cookieHeader)
+  return nativeDuo.fetchScopedHttp(
+    params.url,
+    params.method ?? 'GET',
+    params.contentType ?? '',
+    params.accept ?? '',
+    params.bodyBase64 ?? '',
+    scopedCookie,
+  )
 }
 
 export function shareItem(content: string, isLocalFile = false): void {

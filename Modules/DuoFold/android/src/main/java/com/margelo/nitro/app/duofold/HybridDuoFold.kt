@@ -1,7 +1,10 @@
 package com.margelo.nitro.app.duofold
 
+import android.util.Base64
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
+import java.net.HttpURLConnection
+import java.net.URL
 
 class HybridDuoFold : HybridDuoFoldSpec() {
   private val memoryStore = mutableMapOf<String, String>()
@@ -121,6 +124,81 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun downloadFile(url: String, relativePath: String, cookieHeader: String): Promise<Boolean> =
     Promise.resolved(false)
+
+  override fun fetchScopedHttp(
+    url: String,
+    method: String,
+    contentType: String,
+    accept: String,
+    bodyBase64: String,
+    cookieHeader: String
+  ): Promise<ScopedHttpResponse> = Promise.async {
+    var currentUrl = URL(url)
+    var currentMethod = if (method.isEmpty()) "GET" else method
+    var currentBody = if (bodyBase64.isEmpty()) null else Base64.decode(bodyBase64, Base64.DEFAULT)
+    var hops = 0
+    while (true) {
+      val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        requestMethod = currentMethod
+        connectTimeout = 30000
+        readTimeout = 30000
+        setRequestProperty(
+          "User-Agent",
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+        )
+        if (contentType.isNotEmpty() && currentBody != null) {
+          setRequestProperty("Content-Type", contentType)
+        }
+        if (accept.isNotEmpty()) {
+          setRequestProperty("Accept", accept)
+        }
+        if (cookieHeader.isNotEmpty() && allowsCookies(currentUrl)) {
+          setRequestProperty("Cookie", cookieHeader)
+        }
+      }
+      try {
+        if (currentBody != null) {
+          conn.doOutput = true
+          conn.outputStream.use { it.write(currentBody) }
+        }
+        val status = conn.responseCode
+        if (status in listOf(301, 302, 303, 307, 308) && hops < 10) {
+          val location = conn.getHeaderField("Location")
+          if (!location.isNullOrEmpty()) {
+            currentUrl = URL(currentUrl, location)
+            if (status == 303 || ((status == 301 || status == 302) && currentMethod == "POST")) {
+              currentMethod = "GET"
+              currentBody = null
+            }
+            hops += 1
+            continue
+          }
+        }
+        val stream = if (status in 200..399) conn.inputStream else conn.errorStream
+        val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+        return@async ScopedHttpResponse(
+          status = status.toDouble(),
+          bodyBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        )
+      } finally {
+        conn.disconnect()
+      }
+    }
+    throw IllegalStateException("Unreachable")
+  }
+
+  private fun allowsCookies(url: URL): Boolean {
+    if (!url.protocol.equals("https", ignoreCase = true)) return false
+    val host = url.host?.lowercase() ?: return false
+    if (host.isEmpty() || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
+      return false
+    }
+    return host == "e-hentai.org" ||
+      host.endsWith(".e-hentai.org") ||
+      host == "exhentai.org" ||
+      host.endsWith(".exhentai.org")
+  }
 
   override fun localFileExists(relativePath: String): Boolean = false
 

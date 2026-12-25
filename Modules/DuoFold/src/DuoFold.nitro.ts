@@ -33,6 +33,11 @@ export interface IgneousResult {
   error?: string
 }
 
+export interface ScopedHttpResponse {
+  status: number
+  bodyBase64: string
+}
+
 @iOS({ language: 'swift', implementation: { className: 'HybridDuoFold' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridDuoFold' } })
 export declare class DuoFold extends HybridObject {
@@ -63,6 +68,14 @@ export declare class DuoFold extends HybridObject {
   shareItem(content: string, isLocalFile: boolean): void
   pickImageBase64(): Promise<string | undefined>
   downloadFile(url: string, relativePath: string, cookieHeader: string): Promise<boolean>
+  fetchScopedHttp(
+    url: string,
+    method: string,
+    contentType: string,
+    accept: string,
+    bodyBase64: string,
+    cookieHeader: string,
+  ): Promise<ScopedHttpResponse>
   localFileExists(relativePath: string): boolean
   readLocalFileBase64(relativePath: string): Promise<string | undefined>
   deleteLocalDirectory(relativePath: string): void

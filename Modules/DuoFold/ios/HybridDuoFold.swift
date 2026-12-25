@@ -346,6 +346,33 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     }
   }
 
+  func fetchScopedHttp(
+    url: String,
+    method: String,
+    contentType: String,
+    accept: String,
+    bodyBase64: String,
+    cookieHeader: String
+  ) throws -> any Promise<ScopedHttpResponse> {
+    return .async {
+      guard let parsed = URL(string: url) else {
+        throw URLError(.badURL)
+      }
+      let result = try await EHCookiePolicy.fetchScopedHttp(
+        url: parsed,
+        method: method,
+        contentType: contentType,
+        accept: accept,
+        bodyBase64: bodyBase64,
+        cookieHeader: cookieHeader
+      )
+      return ScopedHttpResponse(
+        status: Double(result.status),
+        bodyBase64: result.data.base64EncodedString()
+      )
+    }
+  }
+
   func localFileExists(relativePath: String) throws -> Bool {
     return DuoOfflineFileStore.exists(relativePath: relativePath)
   }
@@ -1638,74 +1665,6 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
     } else {
       onFinish(result)
     }
-  }
-}
-
-private enum EHCookiePolicy {
-  private static let allowedDomains = ["e-hentai.org", "exhentai.org"]
-  private static let userAgent =
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
-
-  static func allowsCookies(for url: URL?) -> Bool {
-    guard let url,
-          url.scheme?.lowercased() == "https",
-          let rawHost = url.host?.lowercased(),
-          !rawHost.isEmpty,
-          !rawHost.hasPrefix("."),
-          !rawHost.hasSuffix("."),
-          !rawHost.contains("..") else {
-      return false
-    }
-    return allowedDomains.contains { domain in
-      rawHost == domain || rawHost.hasSuffix(".\(domain)")
-    }
-  }
-
-  static func fetchData(
-    url: URL,
-    cookieHeader: String,
-    timeout: TimeInterval = 30
-  ) async throws -> (Data, URLResponse) {
-    let config = URLSessionConfiguration.ephemeral
-    config.httpCookieAcceptPolicy = .never
-    config.httpShouldSetCookies = false
-    config.httpCookieStorage = nil
-    config.timeoutIntervalForRequest = timeout
-    let delegate = SafeCookieRedirectDelegate(cookieHeader: cookieHeader)
-    let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
-
-    var req = URLRequest(url: url)
-    req.timeoutInterval = timeout
-    req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-    if !cookieHeader.isEmpty && allowsCookies(for: url) {
-      req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-    }
-    return try await session.data(for: req)
-  }
-}
-
-private final class SafeCookieRedirectDelegate: NSObject, URLSessionTaskDelegate {
-  private let cookieHeader: String
-
-  init(cookieHeader: String) {
-    self.cookieHeader = cookieHeader
-  }
-
-  func urlSession(
-    _ session: URLSession,
-    task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest,
-    completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    var nextRequest = request
-    if !cookieHeader.isEmpty && EHCookiePolicy.allowsCookies(for: nextRequest.url) {
-      nextRequest.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-    } else {
-      nextRequest.setValue(nil, forHTTPHeaderField: "Cookie")
-    }
-    completionHandler(nextRequest)
   }
 }
 
