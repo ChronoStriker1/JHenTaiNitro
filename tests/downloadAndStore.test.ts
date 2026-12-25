@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { resetNativeMockHandlers, setNativeMockHandlers } from './helpers/mockNative'
+
+const store = await import('../src/services/store')
+const downloadManager = await import('../src/services/downloadManager')
 
 function textToArrayBuffer(text: string): ArrayBuffer {
   const bytes = new TextEncoder().encode(text)
@@ -17,66 +21,30 @@ let scopedHttpHandler: (url: string) => Promise<{ status: number; body: ArrayBuf
 })
 
 function installMocks() {
-  mock.module('app-duofold', () => ({
-    DuoFold: class {
-      getMetrics() {
-        return { width: 400, height: 800, scale: 3, hasVerticalBar: false, folds: [] }
+  setNativeMockHandlers({
+    getStorage: (key) => storage.get(key),
+    setStorage: (key, value) => {
+      storage.set(key, value)
+    },
+    removeStorage: (key) => {
+      storage.delete(key)
+    },
+    localFileExists: (relPath) => files.has(relPath),
+    downloadFile: (url, relPath) => downloadHandler(url, relPath),
+    deleteLocalDirectory: (relPath) => {
+      if (!relPath) {
+        files.clear()
+        return
       }
-      getStorage(key: string) {
-        return storage.get(key)
-      }
-      setStorage(key: string, value: string) {
-        storage.set(key, value)
-      }
-      removeStorage(key: string) {
-        storage.delete(key)
-      }
-      setAppearanceMode() {}
-      setPrivacyBlurEnabled() {}
-      localFileExists(relPath: string) {
-        return files.has(relPath)
-      }
-      downloadFile(url: string, relPath: string) {
-        return downloadHandler(url, relPath)
-      }
-      deleteLocalDirectory(relPath: string) {
-        if (!relPath) {
-          files.clear()
-          return
-        }
-        const prefix = `${relPath}/`
-        for (const f of Array.from(files)) {
-          if (f === relPath || f.startsWith(prefix)) files.delete(f)
-        }
-      }
-      getDownloadsSizeBytes() {
-        return files.size * 1024
-      }
-      saveImageToPhotos() {
-        return Promise.resolve('Saved to Photos')
-      }
-      fetchScopedHttp(url: string) {
-        return scopedHttpHandler(url)
+      const prefix = `${relPath}/`
+      for (const f of Array.from(files)) {
+        if (f === relPath || f.startsWith(prefix)) files.delete(f)
       }
     },
-  }))
-
-  mock.module('nitro-ui-renderer/hybrids', () => ({
-    ImageLoader: class {
-      fn: () => Promise<any>
-      constructor(fn: () => Promise<any>) {
-        this.fn = fn
-      }
-      loadImage() {
-        return this.fn()
-      }
-    },
-  }))
+    getDownloadsSizeBytes: () => files.size * 1024,
+    fetchScopedHttp: (url) => scopedHttpHandler(url),
+  })
 }
-
-installMocks()
-const store = await import('../src/services/store')
-const downloadManager = await import('../src/services/downloadManager')
 
 function makeSeedDetail(gid: number, pageCount: number, thumbCount = pageCount) {
   return {
@@ -124,6 +92,8 @@ describe('store integrity (A6/B13/B15, A7/B17, A15/B25, A22, B23)', () => {
     store.updateSettings({ ...store.DEFAULT_SETTINGS })
   })
 
+  afterEach(resetNativeMockHandlers)
+
   test('resetPreferences keeps appLockEnabled, privacyBlurEnabled, and customDomain (A7, B17)', () => {
     store.updateSettings({
       appLockEnabled: true,
@@ -152,9 +122,23 @@ describe('store integrity (A6/B13/B15, A7/B17, A15/B25, A22, B23)', () => {
     expect(store.getStoreState().settings.tapZonePreset).toBe('standard')
     expect(store.getStoreState().settings.invertTapZones).toBe(false)
 
-    const migrated = (store as any).mergeLoadedSettings({ invertTapZones: true })
-    expect(migrated.tapZonePreset).toBe('inverted')
-    expect(migrated.invertTapZones).toBe(true)
+    const migratedV02 = store.mergeLoadedSettings({ invertTapZones: true })
+    expect(migratedV02.tapZonePreset).toBe('inverted')
+    expect(migratedV02.invertTapZones).toBe(true)
+
+    const migratedV03 = store.mergeLoadedSettings({
+      tapZonePreset: 'standard',
+      invertTapZones: true,
+    })
+    expect(migratedV03.tapZonePreset).toBe('inverted')
+    expect(migratedV03.invertTapZones).toBe(true)
+
+    const explicitNonStandard = store.mergeLoadedSettings({
+      tapZonePreset: 'leftHanded',
+      invertTapZones: true,
+    })
+    expect(explicitNonStandard.tapZonePreset).toBe('leftHanded')
+    expect(explicitNonStandard.invertTapZones).toBe(false)
   })
 
   test('toggleBookmark stores only GallerySummary fields without apiKey or comments (A22)', () => {
@@ -174,13 +158,17 @@ describe('store integrity (A6/B13/B15, A7/B17, A15/B25, A22, B23)', () => {
     store.toggleBookmark(detail)
   })
 
-  test('tag block rule male:glasses does not block female:glasses (B23)', () => {
+  test('tag block rule male:glasses does not block female:glasses while prefix rules still match (B23)', () => {
     const rule = { id: 'r1', target: 'tag' as const, pattern: 'male:glasses', isRegex: false, enabled: true }
     const maleGallery = { ...makeSeedDetail(6001, 5, 0), tags: ['male:glasses', 'language:english'] }
     const femaleGallery = { ...makeSeedDetail(6002, 5, 0), tags: ['female:glasses', 'language:english'] }
 
     expect(store.isGalleryBlocked(maleGallery, [rule])).toBe(true)
     expect(store.isGalleryBlocked(femaleGallery, [rule])).toBe(false)
+
+    const partialNamespaced = { id: 'r4', target: 'tag' as const, pattern: 'female:glass', isRegex: false, enabled: true }
+    expect(store.isGalleryBlocked(femaleGallery, [partialNamespaced])).toBe(true)
+    expect(store.isGalleryBlocked(maleGallery, [partialNamespaced])).toBe(false)
 
     const unnamespaced = { id: 'r2', target: 'tag' as const, pattern: 'glasses', isRegex: false, enabled: true }
     expect(store.isGalleryBlocked(femaleGallery, [unnamespaced])).toBe(true)
@@ -240,6 +228,7 @@ describe('downloadManager reliability (A1/B20, A3/B19, A4/B16/B24, A14/B21, B32)
 
   afterEach(() => {
     store.clearAllOfflineGalleries()
+    resetNativeMockHandlers()
   })
 
   test('pause then immediate resume keeps new controller authoritative and completable (A1, B20)', async () => {

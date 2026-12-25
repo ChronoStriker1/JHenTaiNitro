@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { resetNativeMockHandlers, setNativeMockHandlers } from './helpers/mockNative'
+
+const ehApi = await import('../src/services/ehApi')
+const imageCache = await import('../src/services/imageCache')
 
 function textToArrayBuffer(text: string): ArrayBuffer {
   const bytes = new TextEncoder().encode(text)
@@ -18,74 +22,18 @@ let scopedHttpHandler: (url: string, method: string) => { status: number; body: 
 })
 
 function installMocks() {
-  mock.module('app-duofold', () => ({
-    DuoFold: class {
-      getMetrics() {
-        return { width: 400, height: 800, scale: 3, hasVerticalBar: false, folds: [] }
-      }
-      getStorage() {
-        return undefined
-      }
-      setStorage() {}
-      removeStorage() {}
-      setAppearanceMode() {}
-      setPrivacyBlurEnabled() {}
-      localFileExists() {
-        return false
-      }
-      downloadFile() {
-        return Promise.resolve(true)
-      }
-      saveImageToPhotos() {
-        return Promise.resolve('Saved to Photos')
-      }
-      fetchScopedHttp(
-        url: string,
-        method: string,
-        _contentType: string,
-        _accept: string,
-        _bodyBase64: string,
-        cookieHeader: string,
-        allowedOrigin: string,
-      ) {
-        scopedHttpCalls.push({ url, method, cookieHeader, allowedOrigin })
-        return Promise.resolve(scopedHttpHandler(url, method))
-      }
+  setNativeMockHandlers({
+    wrapArrayBufferAsNativeImage: true,
+    fetchScopedHttp: (url, method, _ct, _acc, _body, cookieHeader, allowedOrigin) => {
+      scopedHttpCalls.push({ url, method, cookieHeader, allowedOrigin })
+      return Promise.resolve(scopedHttpHandler(url, method))
     },
-  }))
-
-  mock.module('nitro-ui-renderer/hybrids', () => ({
-    ImageLoader: class {
-      fn: () => Promise<any>
-      constructor(fn: () => Promise<any>) {
-        this.fn = fn
-      }
-      async loadImage() {
-        const res = await this.fn()
-        if (res instanceof ArrayBuffer) {
-          return {
-            width: 2000,
-            height: 150,
-            cropAsync: async (x0: number, y0: number, x1: number, y1: number) => ({
-              x0,
-              y0,
-              x1,
-              y1,
-            }),
-          }
-        }
-        return res
-      }
-    },
-  }))
+  })
 }
-
-installMocks()
-const ehApi = await import('../src/services/ehApi')
-const imageCache = await import('../src/services/imageCache')
 
 describe('ehApi entity decoding (B33, B34)', () => {
   beforeEach(installMocks)
+  afterEach(resetNativeMockHandlers)
 
   test('does not double-decode &amp; entities in titles and comments', () => {
     const html = `
@@ -125,6 +73,7 @@ describe('ehApi custom origin rewriting and ranklist/archive/versions (A5)', () 
   afterEach(() => {
     ehApi.setCustomOrigin('')
     scopedHttpCalls.length = 0
+    resetNativeMockHandlers()
   })
 
   test('rewrites e-hentai links to custom origin and accepts custom origin links in feed and detail', () => {
@@ -206,6 +155,7 @@ describe('ehApi 509 image limit detection (A14, B21)', () => {
   afterEach(() => {
     ehApi.setCustomOrigin('')
     scopedHttpCalls.length = 0
+    resetNativeMockHandlers()
   })
 
   test('rejects 509.gif image limit notice and does not cache it', async () => {
@@ -257,6 +207,7 @@ describe('imageCache sprite strip failure eviction and bound (A17, B22)', () => 
     globalThis.fetch = originalFetch
     imageCache.clearImageLoaderCache()
     imageCache.setMaxImageRetries(0)
+    resetNativeMockHandlers()
   })
 
   test('evicts failed sprite strip promise so later load succeeds and bounds strip map', async () => {

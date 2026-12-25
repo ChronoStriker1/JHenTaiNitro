@@ -195,12 +195,15 @@ export function mergeLoadedSettings(raw: Partial<AppSettings>): AppSettings {
     ...DEFAULT_SETTINGS,
     ...raw,
   }
-  if (raw.tapZonePreset === undefined && raw.invertTapZones === true) {
+  if (
+    raw.invertTapZones === true &&
+    (raw.tapZonePreset === undefined || raw.tapZonePreset === 'standard')
+  ) {
     merged.tapZonePreset = 'inverted'
   }
   if (merged.tapZonePreset === 'inverted') {
     merged.invertTapZones = true
-  } else if (raw.tapZonePreset !== undefined && raw.invertTapZones === undefined) {
+  } else if (raw.tapZonePreset !== undefined) {
     merged.invertTapZones = false
   }
   return merged
@@ -493,10 +496,7 @@ export function removeBlockRule(id: string): void {
 function matchesTagRule(tag: string, needle: string): boolean {
   const lowerTag = tag.toLowerCase()
   if (needle.includes(':')) {
-    if (needle.endsWith(':')) {
-      return lowerTag.startsWith(needle)
-    }
-    return lowerTag === needle
+    return lowerTag.startsWith(needle)
   }
   const colon = lowerTag.indexOf(':')
   const tagName = colon >= 0 ? lowerTag.slice(colon + 1) : lowerTag
