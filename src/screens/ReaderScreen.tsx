@@ -213,7 +213,7 @@ export function ReaderScreen() {
       setPageIndex(clamped)
       if (isWebtoonMode) {
         setWebtoonCount((c) => Math.max(c, Math.min(totalPages, clamped + 6)))
-        suppressScrollSyncUntilRef.current = Date.now() + 500
+        suppressScrollSyncUntilRef.current = Date.now() + 550
         scrollPrimaryScrollViewToY(getWebtoonPageOffsetY(clamped, webtoonItemHeight, webtoonGap), false)
       }
     },

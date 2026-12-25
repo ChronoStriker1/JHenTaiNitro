@@ -29,6 +29,7 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   private weak var scrollOffsetController: UIViewController?
   private weak var scrollOffsetScrollView: UIScrollView?
   private var scrollOffsetLastY: CGFloat = -1
+  private var scrollRequestGen: Int = 0
   private var appearanceMode: String = "system"
   private let defaults = UserDefaults.standard
   private let prefix = "jhentai_nitro_"
@@ -274,16 +275,22 @@ final class HybridDuoFold: HybridDuoFoldSpec {
           }
           data = fetched
         }
-        guard UIImage(data: data) != nil else {
+        guard let image = UIImage(data: data) else {
           return "Error: Could not decode image."
         }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
           return "Error: Photos permission denied. Enable Photos access in iOS Settings."
         }
-        try await PHPhotoLibrary.shared().performChanges {
-          let request = PHAssetCreationRequest.forAsset()
-          request.addResource(with: .photo, data: data, options: nil)
+        do {
+          try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, data: data, options: nil)
+          }
+        } catch {
+          try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.creationRequestForAsset(from: image)
+          }
         }
         return "Saved to Photos"
       } catch {
@@ -462,32 +469,36 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   func scrollPrimaryScrollViewToY(y: Double, animated: Bool) throws {
     let targetY = max(0, CGFloat(y))
     DispatchQueue.main.async { [weak self] in
-      self?.applyScrollToY(targetY, animated: animated, attemptsLeft: 8)
+      guard let self else { return }
+      self.scrollRequestGen += 1
+      let gen = self.scrollRequestGen
+      self.applyScrollToY(targetY, animated: animated, attemptsLeft: 8, generation: gen)
     }
   }
 
   @MainActor
-  private func applyScrollToY(_ targetY: CGFloat, animated: Bool, attemptsLeft: Int) {
+  private func applyScrollToY(_ targetY: CGFloat, animated: Bool, attemptsLeft: Int, generation: Int) {
+    guard generation == scrollRequestGen else { return }
     guard let window = activeWindow(),
           let topVC = activeVisibleViewController(in: window),
           let sv = primaryVerticalScrollView(in: topVC.view) else {
       if attemptsLeft > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-          self?.applyScrollToY(targetY, animated: animated, attemptsLeft: attemptsLeft - 1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+          self?.applyScrollToY(targetY, animated: animated, attemptsLeft: attemptsLeft - 1, generation: generation)
         }
       }
       return
     }
     let minOffset = -sv.adjustedContentInset.top
     let maxOffset = max(minOffset, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
-    let desired = min(maxOffset, max(minOffset, targetY - sv.adjustedContentInset.top))
-    if maxOffset <= minOffset + 1 && attemptsLeft > 0 {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-        self?.applyScrollToY(targetY, animated: animated, attemptsLeft: attemptsLeft - 1)
+    let wanted = max(minOffset, targetY - sv.adjustedContentInset.top)
+    let clamped = min(maxOffset, wanted)
+    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: clamped), animated: animated)
+    if (maxOffset <= minOffset + 1 || wanted > maxOffset + 1) && attemptsLeft > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+        self?.applyScrollToY(targetY, animated: animated, attemptsLeft: attemptsLeft - 1, generation: generation)
       }
-      return
     }
-    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: desired), animated: animated)
   }
 
   func startScrollOffsetObserver(onOffsetY: any Callback<Double, Void>) throws {
