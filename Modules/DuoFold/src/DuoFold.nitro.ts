@@ -85,4 +85,7 @@ export declare class DuoFold extends HybridObject {
   stopReaderPinchObserver(): void
   startScrollDirectionObserver(onDirectionChange: (direction: string) => void): void
   stopScrollDirectionObserver(): void
+  scrollPrimaryScrollViewToY(y: number, animated: boolean): void
+  startScrollOffsetObserver(onOffsetY: (y: number) => void): void
+  stopScrollOffsetObserver(): void
 }

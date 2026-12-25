@@ -112,7 +112,7 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun openUrl(url: String) {}
 
-  override fun authenticateUser(reason: String): Promise<Boolean> = Promise.resolved(true)
+  override fun authenticateUser(reason: String): Promise<Boolean> = Promise.resolved(false)
 
   override fun setPrivacyBlurEnabled(enabled: Boolean) {}
 
@@ -239,6 +239,12 @@ class HybridDuoFold : HybridDuoFoldSpec() {
   override fun startScrollDirectionObserver(onDirectionChange: Callback<(direction: String) -> Unit>) {}
 
   override fun stopScrollDirectionObserver() {}
+
+  override fun scrollPrimaryScrollViewToY(y: Double, animated: Boolean) {}
+
+  override fun startScrollOffsetObserver(onOffsetY: Callback<(y: Double) -> Unit>) {}
+
+  override fun stopScrollOffsetObserver() {}
 
   companion object : HybridDuoFoldSpec.Companion {
     override fun constructor() = HybridDuoFold()
