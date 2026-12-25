@@ -50,6 +50,7 @@ export function DetailsScreen() {
   const [detail, setDetail] = useState<GalleryDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingMoreThumbs, setLoadingMoreThumbs] = useState(false)
+  const [thumbLoadError, setThumbLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [rightTab, setRightTab] = useState<'pages' | 'comments'>('pages')
 
@@ -96,7 +97,13 @@ export function DetailsScreen() {
     } finally {
       setLoading(false)
     }
-  }, [summary.gid, summary.token, store.settings.useExHentai])
+  }, [
+    summary.gid,
+    summary.token,
+    store.settings.useExHentai,
+    store.settings.redirectToEhOnFallback,
+    store.settings.showAllComments,
+  ])
 
   useEffect(() => {
     loadDetail()
@@ -106,12 +113,14 @@ export function DetailsScreen() {
     if (!detail || loadingMoreThumbs) return
     if (detail.thumbnails.length >= detail.pageCount) return
     setLoadingMoreThumbs(true)
+    setThumbLoadError(null)
     try {
       const more = await fetchGalleryDetail({
         gid: detail.gid,
         token: detail.token,
         thumbPage: detail.loadedThumbPages,
         useEx: store.settings.useExHentai,
+        redirectToEhOnFallback: store.settings.redirectToEhOnFallback,
         cookieHeader: getCookieHeader(),
       })
       setDetail((prev) => {
@@ -127,11 +136,13 @@ export function DetailsScreen() {
         }
       })
     } catch (e) {
-      console.error('Failed loading more thumbnails:', e)
+      const msg = e instanceof Error ? e.message : String(e)
+      setThumbLoadError(msg)
+      setActionBanner(`Failed to load more pages: ${msg}`)
     } finally {
       setLoadingMoreThumbs(false)
     }
-  }, [detail, loadingMoreThumbs, store.settings.useExHentai])
+  }, [detail, loadingMoreThumbs, store.settings.useExHentai, store.settings.redirectToEhOnFallback])
 
   const openReader = useCallback(
     (startIndex: number) => {
@@ -239,7 +250,8 @@ export function DetailsScreen() {
   }
 
   const handleRate = async (stars: number) => {
-    if (!detail || !detail.apiUid || !detail.apiKey || actionBusy) {
+    if (actionBusy) return
+    if (!detail || !detail.apiUid || !detail.apiKey) {
       setActionBanner('Sign in under Settings → Account & Site to rate galleries.')
       return
     }
@@ -268,7 +280,8 @@ export function DetailsScreen() {
   }
 
   const handleTagVote = async (tagFull: string, vote: 1 | -1) => {
-    if (!detail || !detail.apiUid || !detail.apiKey || actionBusy) {
+    if (actionBusy) return
+    if (!detail || !detail.apiUid || !detail.apiKey) {
       setActionBanner('Sign in to vote on or add tags.')
       return
     }
@@ -923,7 +936,12 @@ export function DetailsScreen() {
         ))}
 
         {detail && detail.thumbnails.length < detail.pageCount ? (
-          <View layout={{ alignItems: 'center', paddingTop: 8 }}>
+          <View layout={{ alignItems: 'center', paddingTop: 8, gap: 6 }}>
+            {thumbLoadError ? (
+              <Text fontSize={12} color="#e05c5c">
+                {thumbLoadError}
+              </Text>
+            ) : null}
             <GlassButton
               label={
                 loadingMoreThumbs

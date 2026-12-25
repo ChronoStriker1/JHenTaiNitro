@@ -25,6 +25,7 @@ import {
 import {
   countActiveFilters,
   extractActiveSearchToken,
+  extractTagsFromSearchHistory,
   fetchFavoriteCategories,
   fetchFeed,
   fetchTagSuggestions,
@@ -104,7 +105,9 @@ export function BrowseScreen() {
   const route = useRoute<any>()
 
   const initialSearch: string = route.params?.search ?? ''
-  const [source, setSource] = useState<FeedSource>(store.settings.defaultFeed || 'popular')
+  const [source, setSource] = useState<FeedSource>(
+    initialSearch ? 'latest' : store.settings.defaultFeed || 'popular',
+  )
   const [ranklistType, setRanklistType] = useState<RanklistType>('yesterday')
   const [favcat, setFavcat] = useState<number | undefined>(undefined)
   const [jumpDate, setJumpDate] = useState<string>('')
@@ -157,7 +160,10 @@ export function BrowseScreen() {
   const filtersSignature = JSON.stringify(store.filters)
 
   const extraAutocompleteTags = useMemo(
-    () => [...store.myTags.map((t) => t.tag), ...store.searchHistory],
+    () => [
+      ...store.myTags.map((t) => t.tag),
+      ...extractTagsFromSearchHistory(store.searchHistory),
+    ],
     [store.myTags, store.searchHistory],
   )
   const activeToken = useMemo(() => extractActiveSearchToken(searchText), [searchText])
@@ -214,13 +220,19 @@ export function BrowseScreen() {
     (mergedSuggestions.length > 0 || loadingSuggestions)
 
   // Hide sticky search bar when scrolling down; always reveal when scrolling up or at top
-  useScrollDirection(!toolsOpen && !showSuggestionsPanel, (dir) => {
+  useScrollDirection(isFocused && !toolsOpen && !showSuggestionsPanel, (dir) => {
     if (dir === 'down') {
       setSearchBarVisible(false)
     } else {
       setSearchBarVisible(true)
     }
   })
+
+  useEffect(() => {
+    if (isFocused) {
+      setSearchBarVisible(true)
+    }
+  }, [isFocused])
 
   // Refresh E-Hentai favorite category labels when switching to Favorites
   useEffect(() => {
@@ -253,11 +265,13 @@ export function BrowseScreen() {
       if (opts.reset) {
         setLoading(true)
         setLoadingMore(false)
+        setGalleries([])
         setNextGid(undefined)
         setError(null)
         setImageSearchLabel(null)
       } else {
         setLoadingMore(true)
+        setError(null)
       }
       try {
         const res = await fetchFeed({
@@ -374,13 +388,21 @@ export function BrowseScreen() {
       isFocused &&
         store.settings.autoLoadMore &&
         !imageSearchLabel &&
+        !error &&
         nextGid &&
         !loading &&
         !loadingMore &&
         galleries.length > 0,
     ),
     () => {
-      if (isFocusedRef.current && nextGid && !loading && !loadingMore && !imageSearchLabel) {
+      if (
+        isFocusedRef.current &&
+        !error &&
+        nextGid &&
+        !loading &&
+        !loadingMore &&
+        !imageSearchLabel
+      ) {
         loadFeed({ reset: false, next: nextGid })
       }
     },
@@ -432,13 +454,17 @@ export function BrowseScreen() {
       // ignore
     }
     dismissKeyboard()
+    const shouldReloadFeed = Boolean(imageSearchLabel) && !committedSearch
     setLiveSuggestions([])
     setSuggestionsHidden(true)
     setNativeSearchText('', true)
     setCommittedSearch('')
     setImageSearchLabel(null)
     setSearchBarVisible(true)
-  }, [setNativeSearchText])
+    if (shouldReloadFeed) {
+      void loadFeed({ reset: true, query: '' })
+    }
+  }, [setNativeSearchText, imageSearchLabel, committedSearch, loadFeed])
 
   const submitQuery = useCallback(
     (q: string) => {
@@ -482,6 +508,7 @@ export function BrowseScreen() {
     if (!base64) return
     const reqId = ++requestIdRef.current
     setLoading(true)
+    setGalleries([])
     setError(null)
     setNextGid(undefined)
     setImageSearchLabel('Visual Image Search Results')
@@ -1075,11 +1102,26 @@ export function BrowseScreen() {
 
           {/* Auto-pagination footer */}
           {nextGid ? (
-            <View layout={{ alignItems: 'center', paddingVertical: 14 }}>
+            <View layout={{ alignItems: 'center', paddingVertical: 14, gap: 8 }}>
               {loadingMore ? (
                 <Text fontSize={13} color={theme.textMuted}>
                   Loading next page...
                 </Text>
+              ) : error ? (
+                <View
+                  layout={{ padding: 14, gap: 8, alignItems: 'center', width: '100%' }}
+                  style={{ background: theme.surface, cornerRadius: 12 }}
+                >
+                  <Text fontSize={12.5} color="#ff453a">
+                    {`Could not load next page: ${error}`}
+                  </Text>
+                  <GlassButton
+                    label="Retry Next Page"
+                    active
+                    onTap={() => loadFeed({ reset: false, next: nextGid })}
+                    layout={{ paddingHorizontal: 18, paddingVertical: 8 }}
+                  />
+                </View>
               ) : !store.settings.autoLoadMore ? (
                 <GlassButton
                   label="Load More Galleries"

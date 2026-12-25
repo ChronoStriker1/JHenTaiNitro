@@ -11,6 +11,7 @@ import {
   nativeOfflineFiles,
   useDuoMetrics,
 } from '../services/duo'
+import { cancelAllOfflineDownloads } from '../services/downloadManager'
 import { fetchMyTags, type FeedSource } from '../services/ehApi'
 import { clearImageLoaderCache } from '../services/imageCache'
 import {
@@ -927,6 +928,8 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
   if (category === 'downloads') {
     return (
       <View layout={{ gap: 20 }}>
+        {banner}
+
         <InsetGroup
           header="Hentai@Home (H@H) Defaults"
           footer="Preferred resolution is highlighted with ★ when you tap H@H / DL on any gallery's details page."
@@ -1006,6 +1009,7 @@ function SettingsCategoryContent({ category }: { category: SettingsCategoryId })
               title="Delete All Offline Downloads"
               destructive
               onTap={() => {
+                cancelAllOfflineDownloads()
                 clearAllOfflineGalleries()
                 setNotice('Deleted all offline gallery downloads.')
               }}
@@ -1556,7 +1560,7 @@ export function SettingsScreen() {
               <Text fontSize={22} fontWeight="bold" color={p.text}>
                 {CATEGORY_TITLES[selectedCategory]}
               </Text>
-              <SettingsCategoryContent category={selectedCategory} />
+              <SettingsCategoryContent key={selectedCategory} category={selectedCategory} />
             </View>
           </AppScrollView>
         </View>

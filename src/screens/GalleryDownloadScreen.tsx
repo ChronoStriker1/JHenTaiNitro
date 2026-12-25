@@ -21,6 +21,7 @@ import {
   getReadProgress,
   hasLoggedIn,
   offlineRecordToDetail,
+  patchOfflineGallery,
   useAppStore,
 } from '../services/store'
 
@@ -159,6 +160,7 @@ export function GalleryDownloadScreen() {
   }
 
   const preferredHH = settings.preferredHHResolution
+  const preferredArchive = settings.preferredArchiveQuality
 
   return (
     <View
@@ -225,7 +227,12 @@ export function GalleryDownloadScreen() {
                     <TextInput
                       defaultValue={downloadGroup}
                       placeholder="Default"
-                      onTextChanged={(c) => setDownloadGroup(c.text)}
+                      onTextChanged={(c) => {
+                        setDownloadGroup(c.text)
+                        if (offlineRec) {
+                          patchOfflineGallery(offlineRec.gid, { group: c.text.trim() || 'Default' })
+                        }
+                      }}
                       layout={{ flex: 1, height: 32 }}
                     />
                   </View>
@@ -463,7 +470,7 @@ export function GalleryDownloadScreen() {
                 {/* Direct Archive Download Section */}
                 <InsetCard
                   header="Direct Archive Download (.zip)"
-                  footer="Unlocks an official E-Hentai archive link and opens it in Safari / Files (configurable in Settings → Downloads & H@H)."
+                  footer="Unlocks an official E-Hentai archive link and opens it in Safari / Files. Your preferred default quality is marked with ★."
                   rows={[
                     <TapBox
                       onTap={!busyAction ? () => handleArchive(true) : undefined}
@@ -478,8 +485,12 @@ export function GalleryDownloadScreen() {
                       }}
                     >
                       <View layout={{ flex: 1, gap: 2 }}>
-                        <Text fontSize={15} fontWeight="semibold" color={text}>
-                          Original Archive
+                        <Text
+                          fontSize={15}
+                          fontWeight={preferredArchive === 'original' ? 'semibold' : 'regular'}
+                          color={text}
+                        >
+                          {`${preferredArchive === 'original' ? '★ ' : ''}Original Archive`}
                         </Text>
                         <Text fontSize={12} color={sec}>
                           {`${archiveInfo.originalSize} · ${archiveInfo.originalCost}`}
@@ -506,8 +517,12 @@ export function GalleryDownloadScreen() {
                       }}
                     >
                       <View layout={{ flex: 1, gap: 2 }}>
-                        <Text fontSize={15} color={archiveInfo.resampleSize !== 'N/A' ? text : sec}>
-                          Resample Archive
+                        <Text
+                          fontSize={15}
+                          fontWeight={preferredArchive === 'resample' ? 'semibold' : 'regular'}
+                          color={archiveInfo.resampleSize !== 'N/A' ? text : sec}
+                        >
+                          {`${preferredArchive === 'resample' ? '★ ' : ''}Resample Archive`}
                         </Text>
                         <Text fontSize={12} color={sec}>
                           {`${archiveInfo.resampleSize} · ${archiveInfo.resampleCost}`}

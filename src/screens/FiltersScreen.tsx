@@ -182,6 +182,7 @@ export function FiltersScreen() {
     dismissKeyboard()
     const fresh: SearchFilters = { ...DEFAULT_SEARCH_FILTERS, languages: [] }
     draftRef.current = fresh
+    initialSigRef.current = JSON.stringify(fresh)
     setDraft(fresh)
     minPageRef.current?.setText('')
     maxPageRef.current?.setText('')
