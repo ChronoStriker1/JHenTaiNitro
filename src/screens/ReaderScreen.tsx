@@ -11,18 +11,24 @@ import { AppScrollView, GlassButton, RemoteImage, TapBox, ThumbImage, useTheme }
 import { getCookieHeaderForUrl } from '../services/cookiePolicy'
 import { getOfflinePageLocalUri } from '../services/downloadManager'
 import {
+  computeNextZoomScale,
   computeThumbsPerPage,
+  findNextMissingThumbIndex,
   getTargetThumbPage,
+  getWebtoonPageIndexForOffsetY,
+  getWebtoonPageOffsetY,
   inferBatchSizeFromResponse,
   mergeGalleryThumbnails,
   shouldResolvePageIndex,
 } from '../services/readerState'
 import {
   saveImageToPhotos,
+  scrollPrimaryScrollViewToY,
   setKeepScreenAwake,
   shareItem,
   useDuoMetrics,
   useReaderPinchZoom,
+  useScrollOffset,
 } from '../services/duo'
 import {
   fetchGalleryDetail,
@@ -121,6 +127,8 @@ export function ReaderScreen() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const loadingIndicesRef = useRef<Set<number>>(new Set())
   const mountedRef = useRef<boolean>(true)
+  const suppressScrollSyncUntilRef = useRef<number>(0)
+  const prevWebtoonModeRef = useRef<boolean>(false)
   const attemptedThumbPagesRef = useRef<{ key: string; pages: Set<number> }>({
     key: '',
     pages: new Set(),
@@ -151,19 +159,16 @@ export function ReaderScreen() {
   const totalPages = Math.max(detail.pageCount, detail.thumbnails.length)
   const autoPageSec = store.settings.autoPageTurnSeconds || 0
 
-  // Native two-finger Pinch-to-Zoom observer
   useReaderPinchZoom(!companionOpen && !duo.horizontalFold, (factor) => {
-    setZoomScale((prev) => {
-      const next = Math.max(1, Math.min(3.5, Math.round(prev * factor * 100) / 100))
-      return next < 1.06 ? 1 : next
-    })
+    setZoomScale((prev) => computeNextZoomScale(prev, factor))
   })
 
-  // Reset zoom when changing pages
   useEffect(() => {
-    if (zoomScale !== 1) setZoomScale(1)
-    setFailedIndices((prev) => (Object.keys(prev).length > 0 ? {} : prev))
-  }, [pageIndex])
+    if (!isWebtoonMode) {
+      if (zoomScale !== 1) setZoomScale(1)
+      setFailedIndices((prev) => (Object.keys(prev).length > 0 ? {} : prev))
+    }
+  }, [pageIndex, isWebtoonMode])
 
   // Keep screen awake while reading if enabled in Settings
   useEffect(() => {
@@ -194,10 +199,56 @@ export function ReaderScreen() {
     return map
   }, [detail.thumbnails])
 
+  const webtoonWidth = Math.max(
+    240,
+    Math.round(duo.width * ((store.settings.readerWidthPercent || 100) / 100)),
+  )
+  const webtoonPageHeight = Math.round(webtoonWidth * 1.42)
+  const webtoonGap = store.settings.readerPageSpacing || 0
+  const webtoonItemHeight = Math.round(webtoonPageHeight * zoomScale)
+
+  const jumpToPage = useCallback(
+    (nextIndex: number) => {
+      const clamped = Math.max(0, Math.min(Math.max(0, totalPages - 1), nextIndex))
+      setPageIndex(clamped)
+      if (isWebtoonMode) {
+        setWebtoonCount((c) => Math.max(c, Math.min(totalPages, clamped + 6)))
+        suppressScrollSyncUntilRef.current = Date.now() + 500
+        scrollPrimaryScrollViewToY(getWebtoonPageOffsetY(clamped, webtoonItemHeight, webtoonGap), false)
+      }
+    },
+    [totalPages, isWebtoonMode, webtoonItemHeight, webtoonGap],
+  )
+
   useEffect(() => {
-    if (thumbByIndex.has(pageIndex)) return
-    const targetThumbPage = getTargetThumbPage(pageIndex, thumbsPerPage)
-    const attemptKey = `${detail.gid}:${store.settings.useExHentai}:${pageIndex}:${thumbRetryNonce}`
+    const enteringWebtoon = isWebtoonMode && !prevWebtoonModeRef.current
+    prevWebtoonModeRef.current = isWebtoonMode
+    if (enteringWebtoon && pageIndex > 0) {
+      setWebtoonCount((c) => Math.max(c, Math.min(totalPages, pageIndex + 6)))
+      suppressScrollSyncUntilRef.current = Date.now() + 650
+      scrollPrimaryScrollViewToY(getWebtoonPageOffsetY(pageIndex, webtoonItemHeight, webtoonGap), false)
+    }
+  }, [isWebtoonMode, pageIndex, totalPages, webtoonItemHeight, webtoonGap])
+
+  useScrollOffset(isWebtoonMode && !companionOpen, (offsetY) => {
+    if (Date.now() < suppressScrollSyncUntilRef.current) return
+    const visibleCount = Math.min(totalPages, webtoonCount)
+    const idx = getWebtoonPageIndexForOffsetY(offsetY, webtoonItemHeight, webtoonGap, visibleCount)
+    setPageIndex((prev) => (prev === idx ? prev : idx))
+  })
+
+  useEffect(() => {
+    const targetMissingIndex = findNextMissingThumbIndex(
+      thumbByIndex,
+      totalPages,
+      pageIndex,
+      isWebtoonMode,
+      webtoonCount,
+      failedIndices,
+    )
+    if (targetMissingIndex === undefined) return
+    const targetThumbPage = getTargetThumbPage(targetMissingIndex, thumbsPerPage)
+    const attemptKey = `${detail.gid}:${store.settings.useExHentai}:${thumbRetryNonce}`
     if (attemptedThumbPagesRef.current.key !== attemptKey) {
       attemptedThumbPagesRef.current = { key: attemptKey, pages: new Set() }
     }
@@ -209,6 +260,7 @@ export function ReaderScreen() {
       token: detail.token,
       thumbPage: targetThumbPage,
       useEx: store.settings.useExHentai,
+      redirectToEhOnFallback: store.settings.redirectToEhOnFallback,
       cookieHeader: getCookieHeader(),
     })
       .then((res) => {
@@ -222,19 +274,36 @@ export function ReaderScreen() {
           setThumbsPerPage(detectedPerPage)
         }
         setDetail((prev) => mergeGalleryThumbnails(prev, res.thumbnails))
-        const containsPage = res.thumbnails.some((t) => t.index === pageIndex)
+        const containsPage = res.thumbnails.some((t) => t.index === targetMissingIndex)
         if (!containsPage && detectedPerPage === thumbsPerPage) {
-          setFailedIndices((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }))
+          setFailedIndices((prev) =>
+            prev[targetMissingIndex] ? prev : { ...prev, [targetMissingIndex]: true },
+          )
         }
       })
       .catch(() => {
         if (cancelled || !mountedRef.current) return
-        setFailedIndices((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }))
+        setFailedIndices((prev) =>
+          prev[targetMissingIndex] ? prev : { ...prev, [targetMissingIndex]: true },
+        )
       })
     return () => {
       cancelled = true
     }
-  }, [pageIndex, thumbByIndex, detail.gid, detail.token, thumbsPerPage, store.settings.useExHentai, thumbRetryNonce])
+  }, [
+    pageIndex,
+    isWebtoonMode,
+    webtoonCount,
+    totalPages,
+    thumbByIndex,
+    failedIndices,
+    detail.gid,
+    detail.token,
+    thumbsPerPage,
+    store.settings.useExHentai,
+    store.settings.redirectToEhOnFallback,
+    thumbRetryNonce,
+  ])
 
   // Compute current visible page(s)
   const spreads = useMemo(() => buildSpreadPairs(totalPages, firstPageAlone), [totalPages, firstPageAlone])
@@ -255,7 +324,8 @@ export function ReaderScreen() {
     const targets = new Set<number>([...activePages, pageIndex - 1])
     if (isWebtoonMode) {
       const end = Math.min(totalPages, webtoonCount)
-      for (let i = 0; i < end; i += 1) targets.add(i)
+      for (let i = pageIndex; i < end; i += 1) targets.add(i)
+      for (let i = 0; i < Math.min(pageIndex, end); i += 1) targets.add(i)
     } else {
       for (let offset = 1; offset <= preload; offset += 1) {
         targets.add(pageIndex + offset)
@@ -266,7 +336,6 @@ export function ReaderScreen() {
         continue
       }
 
-      // 1. Check offline local file first (zero network!)
       const localUri = getOfflinePageLocalUri(detail.gid, idx)
       if (localUri) {
         setResolvedUrls((prev) => ({ ...prev, [idx]: localUri }))
@@ -277,6 +346,10 @@ export function ReaderScreen() {
       if (!thumb) continue
       if (thumb.thumbUrl.startsWith('local://')) {
         setResolvedUrls((prev) => ({ ...prev, [idx]: thumb.thumbUrl }))
+        continue
+      }
+      if (!thumb.pageUrl) {
+        setFailedIndices((prev) => (prev[idx] ? prev : { ...prev, [idx]: true }))
         continue
       }
 
@@ -328,18 +401,18 @@ export function ReaderScreen() {
       const nextSpread = spreads[currentSpreadIndex + 1]
       if (nextSpread) setPageIndex(nextSpread[0])
     } else if (pageIndex + 1 < totalPages) {
-      setPageIndex(pageIndex + 1)
+      jumpToPage(pageIndex + 1)
     }
-  }, [isBookMode, spreads, currentSpreadIndex, pageIndex, totalPages])
+  }, [isBookMode, spreads, currentSpreadIndex, pageIndex, totalPages, jumpToPage])
 
   const goPrev = useCallback(() => {
     if (isBookMode) {
       const prevSpread = spreads[currentSpreadIndex - 1]
       if (prevSpread) setPageIndex(prevSpread[0])
     } else if (pageIndex > 0) {
-      setPageIndex(pageIndex - 1)
+      jumpToPage(pageIndex - 1)
     }
-  }, [isBookMode, spreads, currentSpreadIndex, pageIndex])
+  }, [isBookMode, spreads, currentSpreadIndex, pageIndex, jumpToPage])
 
   // Auto-Page Turning timer
   useEffect(() => {
@@ -491,23 +564,36 @@ export function ReaderScreen() {
     const pad = Math.max(0, Math.floor((store.settings.readerPageSpacing || 0) / 2))
     const innerW = Math.max(120, Math.floor((width - pad * 2) * widthScale))
     const innerH = Math.max(120, height - pad * 2)
-    const url = resolvedUrls[idx] ?? thumbByIndex.get(idx)?.thumbUrl
+    const resolvedUrl = resolvedUrls[idx]
+    const thumb = thumbByIndex.get(idx)
+    const missingOffline = Boolean(thumb && !thumb.pageUrl && !thumb.thumbUrl)
     return (
       <View
         layout={{ width, height, padding: pad, alignItems: align, justifyContent: 'center' }}
         style={{ background: '#050608' }}
       >
-        {url ? (
+        {resolvedUrl ? (
           <RemoteImage
-            url={url}
+            url={resolvedUrl}
             resizeMode="contain"
             decodeSize="original"
             layout={{ width: innerW, height: innerH }}
             style={{ background: '#050608' }}
           />
+        ) : thumb && thumb.thumbUrl ? (
+          <ThumbImage
+            thumb={thumb}
+            resizeMode="contain"
+            layout={{ width: innerW, height: innerH }}
+            style={{ background: '#050608' }}
+          />
         ) : (
           <Text fontSize={13} color="#8c94a3">
-            {failedIndices[idx] ? `Failed to load page ${idx + 1}` : `Loading page ${idx + 1}...`}
+            {missingOffline
+              ? `Page ${idx + 1} not downloaded`
+              : failedIndices[idx]
+                ? `Failed to load page ${idx + 1}`
+                : `Loading page ${idx + 1}...`}
           </Text>
         )}
       </View>
@@ -603,11 +689,6 @@ export function ReaderScreen() {
 
   const hudBg = 'rgba(14, 16, 22, 0.84)'
   const isZoomed = zoomScale > 1.05
-  const webtoonWidth = Math.max(
-    240,
-    Math.round(duo.width * ((store.settings.readerWidthPercent || 100) / 100)),
-  )
-  const webtoonPageHeight = Math.round(webtoonWidth * 1.42)
   const tapEdgeFlex = tapPreset === 'edgesOnly' ? 2 : 3
   const tapCenterFlex = tapPreset === 'edgesOnly' ? 6 : 4
 
@@ -627,11 +708,13 @@ export function ReaderScreen() {
           >
             {indices.map((idx) => {
               const url = resolvedUrls[idx]
+              const thumb = thumbByIndex.get(idx)
+              const missingOffline = Boolean(thumb && !thumb.pageUrl && !thumb.thumbUrl)
               return (
                 <TapBox
                   key={idx}
                   onTap={() => {
-                    if (!url && failedIndices[idx]) {
+                    if (!url && failedIndices[idx] && !missingOffline) {
                       retryFailedPage(idx)
                       return
                     }
@@ -640,7 +723,7 @@ export function ReaderScreen() {
                   }}
                   layout={{
                     width: Math.round(webtoonWidth * zoomScale),
-                    height: Math.round(webtoonPageHeight * zoomScale),
+                    height: webtoonItemHeight,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
@@ -652,15 +735,17 @@ export function ReaderScreen() {
                       decodeSize="original"
                       layout={{
                         width: Math.round(webtoonWidth * zoomScale),
-                        height: Math.round(webtoonPageHeight * zoomScale),
+                        height: webtoonItemHeight,
                       }}
                       style={{ background: '#050608' }}
                     />
                   ) : (
                     <Text fontSize={13} color="#7d8594">
-                      {failedIndices[idx]
-                        ? `Failed to load page ${idx + 1} · Tap to retry`
-                        : `Loading page ${idx + 1}...`}
+                      {missingOffline
+                        ? `Page ${idx + 1} not downloaded`
+                        : failedIndices[idx]
+                          ? `Failed to load page ${idx + 1} · Tap to retry`
+                          : `Loading page ${idx + 1}...`}
                     </Text>
                   )}
                 </TapBox>
@@ -740,7 +825,11 @@ export function ReaderScreen() {
         </View>
       ) : null}
 
-      {!companionOpen && !isWebtoonMode && failedIndices[pageIndex] && !resolvedUrls[pageIndex] ? (
+      {!companionOpen &&
+      !isWebtoonMode &&
+      failedIndices[pageIndex] &&
+      !resolvedUrls[pageIndex] &&
+      !(thumbByIndex.get(pageIndex) && !thumbByIndex.get(pageIndex)?.pageUrl && !thumbByIndex.get(pageIndex)?.thumbUrl) ? (
         <TapBox
           onTap={() => retryFailedPage(pageIndex)}
           layout={{
@@ -911,10 +1000,10 @@ export function ReaderScreen() {
               }}
               style={{ cornerRadius: 18, background: hudBg }}
             >
-              <HudPillButton label="-10" accent={theme.accent} accentFg={theme.accentFg} onTap={() => setPageIndex(Math.max(0, pageIndex - 10))} />
+              <HudPillButton label="-10" accent={theme.accent} accentFg={theme.accentFg} onTap={() => jumpToPage(pageIndex - 10)} />
               <HudPillButton label="‹ Prev" accent={theme.accent} accentFg={theme.accentFg} onTap={goPrev} />
               <HudPillButton label="Next ›" accent={theme.accent} accentFg={theme.accentFg} onTap={goNext} />
-              <HudPillButton label="+10" accent={theme.accent} accentFg={theme.accentFg} onTap={() => setPageIndex(Math.min(totalPages - 1, pageIndex + 10))} />
+              <HudPillButton label="+10" accent={theme.accent} accentFg={theme.accentFg} onTap={() => jumpToPage(pageIndex + 10)} />
             </LiquidGlassView>
 
             {/* Bottom-right smoked glass quick switches capsule */}
@@ -1141,7 +1230,7 @@ export function ReaderScreen() {
                             <TapBox
                               key={t.index}
                               onTap={() => {
-                                setPageIndex(t.index)
+                                jumpToPage(t.index)
                                 setCompanionOpen(false)
                               }}
                               layout={{ width: cellW, alignItems: 'center', gap: 4 }}

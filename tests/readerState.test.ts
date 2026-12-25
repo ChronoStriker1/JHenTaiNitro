@@ -128,3 +128,35 @@ describe('reader failed page resolution guard', () => {
     expect(shouldResolvePageIndex(10, 10, resolved, failed, inFlight)).toBe(false)
   })
 })
+
+describe('webtoon thumbnail targeting, scroll math, and slow pinch zoom (A2/B12, B5, B14)', () => {
+  test('finds missing thumbnail indices beyond batch 1 up to webtoonCount (A2, B12)', async () => {
+    const readerState = (await import('../src/services/readerState')) as any
+    const thumbs = new Map(makeBatch(0, 20).map((t) => [t.index, t]))
+
+    expect(readerState.findNextMissingThumbIndex(thumbs, 100, 0, true, 12, {})).toBeUndefined()
+    expect(readerState.findNextMissingThumbIndex(thumbs, 100, 0, true, 24, {})).toBe(20)
+    expect(readerState.findNextMissingThumbIndex(thumbs, 100, 0, true, 24, { 20: true })).toBe(21)
+    expect(readerState.findNextMissingThumbIndex(thumbs, 100, 45, false, 12, {})).toBe(45)
+  })
+
+  test('computes deterministic webtoon page offsets and scroll-to-page index (B14)', async () => {
+    const readerState = (await import('../src/services/readerState')) as any
+    expect(readerState.getWebtoonPageOffsetY(0, 500, 4)).toBe(0)
+    expect(readerState.getWebtoonPageOffsetY(60, 500, 4)).toBe(30240)
+    expect(readerState.getWebtoonPageIndexForOffsetY(0, 500, 4, 70)).toBe(0)
+    expect(readerState.getWebtoonPageIndexForOffsetY(30240, 500, 4, 70)).toBe(60)
+    expect(readerState.getWebtoonPageIndexForOffsetY(25200, 500, 4, 70)).toBe(50)
+  })
+
+  test('allows slow pinch zoom from 1x without snapping back below 1.06 (B5)', async () => {
+    const readerState = (await import('../src/services/readerState')) as any
+    let scale = 1
+    for (let i = 0; i < 35; i++) {
+      scale = readerState.computeNextZoomScale(scale, 1.02)
+    }
+    expect(scale).toBeGreaterThanOrEqual(1.9)
+
+    expect(readerState.computeNextZoomScale(1.08, 0.96)).toBe(1)
+  })
+})
