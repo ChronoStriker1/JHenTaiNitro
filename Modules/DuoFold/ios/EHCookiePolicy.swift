@@ -14,7 +14,19 @@ enum EHCookiePolicy {
   static var testAllowedHostOverride: String?
   #endif
 
-  static func allowsCookies(for url: URL?) -> Bool {
+  private static func normalizedHttpsOrigin(for url: URL) -> (host: String, port: Int)? {
+    guard url.scheme?.lowercased() == "https",
+          let rawHost = url.host?.lowercased(),
+          !rawHost.isEmpty,
+          !rawHost.hasPrefix("."),
+          !rawHost.hasSuffix("."),
+          !rawHost.contains("..") else {
+      return nil
+    }
+    return (host: rawHost, port: url.port ?? 443)
+  }
+
+  static func allowsCookies(for url: URL?, allowedOrigin: String? = nil) -> Bool {
     guard let url,
           let scheme = url.scheme?.lowercased(),
           let rawHost = url.host?.lowercased(),
@@ -31,12 +43,22 @@ enum EHCookiePolicy {
       return true
     }
     #endif
-    guard scheme == "https" else {
+    guard let targetOrigin = normalizedHttpsOrigin(for: url) else {
       return false
     }
-    return allowedDomains.contains { domain in
-      rawHost == domain || rawHost.hasSuffix(".\(domain)")
+    if allowedDomains.contains(where: { domain in
+      targetOrigin.host == domain || targetOrigin.host.hasSuffix(".\(domain)")
+    }) {
+      return true
     }
+    if let rawAllowed = allowedOrigin?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !rawAllowed.isEmpty,
+       let customUrl = URL(string: rawAllowed),
+       let customOrigin = normalizedHttpsOrigin(for: customUrl),
+       targetOrigin.host == customOrigin.host && targetOrigin.port == customOrigin.port {
+      return true
+    }
+    return false
   }
 
   static func fetchData(
@@ -46,6 +68,7 @@ enum EHCookiePolicy {
     contentType: String? = nil,
     accept: String? = nil,
     body: Data? = nil,
+    allowedOrigin: String? = nil,
     timeout: TimeInterval = 30
   ) async throws -> (Data, URLResponse) {
     let config = URLSessionConfiguration.ephemeral
@@ -53,7 +76,10 @@ enum EHCookiePolicy {
     config.httpShouldSetCookies = false
     config.httpCookieStorage = nil
     config.timeoutIntervalForRequest = timeout
-    let delegate = SafeCookieRedirectDelegate(cookieHeader: cookieHeader)
+    let delegate = SafeCookieRedirectDelegate(
+      cookieHeader: cookieHeader,
+      allowedOrigin: allowedOrigin
+    )
     let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
 
@@ -70,7 +96,7 @@ enum EHCookiePolicy {
     if let body, !body.isEmpty {
       req.httpBody = body
     }
-    if !cookieHeader.isEmpty && allowsCookies(for: url) {
+    if !cookieHeader.isEmpty && allowsCookies(for: url, allowedOrigin: allowedOrigin) {
       req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
     }
     return try await session.data(for: req)
@@ -82,7 +108,8 @@ enum EHCookiePolicy {
     contentType: String,
     accept: String,
     bodyBase64: String,
-    cookieHeader: String
+    cookieHeader: String,
+    allowedOrigin: String
   ) async throws -> ScopedHttpResult {
     let bodyData = bodyBase64.isEmpty ? nil : Data(base64Encoded: bodyBase64)
     let (data, response) = try await fetchData(
@@ -92,6 +119,7 @@ enum EHCookiePolicy {
       contentType: contentType.isEmpty ? nil : contentType,
       accept: accept.isEmpty ? nil : accept,
       body: bodyData,
+      allowedOrigin: allowedOrigin.isEmpty ? nil : allowedOrigin,
       timeout: 30
     )
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -101,9 +129,11 @@ enum EHCookiePolicy {
 
 final class SafeCookieRedirectDelegate: NSObject, URLSessionTaskDelegate {
   private let cookieHeader: String
+  private let allowedOrigin: String?
 
-  init(cookieHeader: String) {
+  init(cookieHeader: String, allowedOrigin: String? = nil) {
     self.cookieHeader = cookieHeader
+    self.allowedOrigin = allowedOrigin
   }
 
   func urlSession(
@@ -114,7 +144,7 @@ final class SafeCookieRedirectDelegate: NSObject, URLSessionTaskDelegate {
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
     var nextRequest = request
-    if !cookieHeader.isEmpty && EHCookiePolicy.allowsCookies(for: nextRequest.url) {
+    if !cookieHeader.isEmpty && EHCookiePolicy.allowsCookies(for: nextRequest.url, allowedOrigin: allowedOrigin) {
       nextRequest.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
     } else {
       nextRequest.setValue(nil, forHTTPHeaderField: "Cookie")

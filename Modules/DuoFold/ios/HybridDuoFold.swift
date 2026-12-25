@@ -240,7 +240,7 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     }
   }
 
-  func saveImageToPhotos(imageUrl: String, cookieHeader: String) throws -> any Promise<String> {
+  func saveImageToPhotos(imageUrl: String, cookieHeader: String, allowedOrigin: String) throws -> any Promise<String> {
     return .async {
       do {
         let data: Data
@@ -256,7 +256,8 @@ final class HybridDuoFold: HybridDuoFoldSpec {
           }
           let (fetched, response) = try await EHCookiePolicy.fetchData(
             url: parsed,
-            cookieHeader: cookieHeader
+            cookieHeader: cookieHeader,
+            allowedOrigin: allowedOrigin.isEmpty ? nil : allowedOrigin
           )
           if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             return "Error: Failed to download image (HTTP \(http.statusCode))."
@@ -340,9 +341,14 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     }
   }
 
-  func downloadFile(url: String, relativePath: String, cookieHeader: String) throws -> any Promise<Bool> {
+  func downloadFile(url: String, relativePath: String, cookieHeader: String, allowedOrigin: String) throws -> any Promise<Bool> {
     return .async {
-      return await DuoOfflineFileStore.download(url: url, relativePath: relativePath, cookieHeader: cookieHeader)
+      return await DuoOfflineFileStore.download(
+        url: url,
+        relativePath: relativePath,
+        cookieHeader: cookieHeader,
+        allowedOrigin: allowedOrigin
+      )
     }
   }
 
@@ -352,7 +358,8 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     contentType: String,
     accept: String,
     bodyBase64: String,
-    cookieHeader: String
+    cookieHeader: String,
+    allowedOrigin: String
   ) throws -> any Promise<ScopedHttpResponse> {
     return .async {
       guard let parsed = URL(string: url) else {
@@ -364,11 +371,13 @@ final class HybridDuoFold: HybridDuoFoldSpec {
         contentType: contentType,
         accept: accept,
         bodyBase64: bodyBase64,
-        cookieHeader: cookieHeader
+        cookieHeader: cookieHeader,
+        allowedOrigin: allowedOrigin
       )
+      let buffer = try ArrayBuffer.copy(data: result.data)
       return ScopedHttpResponse(
         status: Double(result.status),
-        bodyBase64: result.data.base64EncodedString()
+        body: buffer
       )
     }
   }
@@ -1704,7 +1713,7 @@ private enum DuoOfflineFileStore {
     return try? Data(contentsOf: url)
   }
 
-  static func download(url: String, relativePath: String, cookieHeader: String) async -> Bool {
+  static func download(url: String, relativePath: String, cookieHeader: String, allowedOrigin: String = "") async -> Bool {
     guard let remoteUrl = URL(string: url),
           let destUrl = resolvedUrl(relativePath: relativePath) else {
       return false
@@ -1717,6 +1726,7 @@ private enum DuoOfflineFileStore {
       let (data, response) = try await EHCookiePolicy.fetchData(
         url: remoteUrl,
         cookieHeader: cookieHeader,
+        allowedOrigin: allowedOrigin.isEmpty ? nil : allowedOrigin,
         timeout: 30
       )
       if let http = response as? HTTPURLResponse, http.statusCode >= 400 {

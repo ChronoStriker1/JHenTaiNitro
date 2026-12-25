@@ -1,4 +1,13 @@
 const ALLOWED_COOKIE_DOMAINS = ['e-hentai.org', 'exhentai.org'] as const
+let activeCustomOrigin = ''
+
+export function setAllowedCustomOrigin(origin: string): void {
+  activeCustomOrigin = origin.trim().replace(/\/+$/, '')
+}
+
+export function getAllowedCustomOrigin(): string {
+  return activeCustomOrigin
+}
 
 function isAllowedHostname(hostname: string): boolean {
   const host = hostname.toLowerCase()
@@ -10,7 +19,10 @@ function isAllowedHostname(hostname: string): boolean {
   )
 }
 
-export function canSendCookiesToUrl(rawUrl: string, customOrigin?: string): boolean {
+export function canSendCookiesToUrl(
+  rawUrl: string,
+  customOrigin: string = activeCustomOrigin,
+): boolean {
   if (!rawUrl) return false
   let parsed: URL
   try {
@@ -40,7 +52,7 @@ export function canSendCookiesToUrl(rawUrl: string, customOrigin?: string): bool
 export function getCookieHeaderForUrl(
   rawUrl: string,
   cookieHeader?: string,
-  customOrigin?: string,
+  customOrigin: string = activeCustomOrigin,
 ): string {
   if (!cookieHeader) return ''
   return canSendCookiesToUrl(rawUrl, customOrigin) ? cookieHeader : ''

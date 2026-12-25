@@ -7,7 +7,7 @@ import {
   type ScopedHttpResponse,
   type ScreenMetrics,
 } from 'app-duofold'
-import { getCookieHeaderForUrl } from './cookiePolicy'
+import { getAllowedCustomOrigin, getCookieHeaderForUrl } from './cookiePolicy'
 
 const nativeDuo = new DuoFold()
 
@@ -180,9 +180,11 @@ export function setPrivacyBlurEnabled(enabled: boolean): void {
 
 export async function saveImageToPhotos(imageUrl: string, cookieHeader: string): Promise<string> {
   try {
+    const allowedOrigin = getAllowedCustomOrigin()
     return await nativeDuo.saveImageToPhotos(
       imageUrl,
-      getCookieHeaderForUrl(imageUrl, cookieHeader),
+      getCookieHeaderForUrl(imageUrl, cookieHeader, allowedOrigin),
+      allowedOrigin,
     )
   } catch (e) {
     return `Error: ${e instanceof Error ? e.message : String(e)}`
@@ -196,8 +198,10 @@ export async function fetchScopedHttp(params: {
   accept?: string
   bodyBase64?: string
   cookieHeader: string
+  allowedOrigin?: string
 }): Promise<ScopedHttpResponse> {
-  const scopedCookie = getCookieHeaderForUrl(params.url, params.cookieHeader)
+  const allowedOrigin = params.allowedOrigin ?? getAllowedCustomOrigin()
+  const scopedCookie = getCookieHeaderForUrl(params.url, params.cookieHeader, allowedOrigin)
   return nativeDuo.fetchScopedHttp(
     params.url,
     params.method ?? 'GET',
@@ -205,6 +209,7 @@ export async function fetchScopedHttp(params: {
     params.accept ?? '',
     params.bodyBase64 ?? '',
     scopedCookie,
+    allowedOrigin,
   )
 }
 
@@ -227,10 +232,12 @@ export async function pickImageBase64(): Promise<string | undefined> {
 export const nativeOfflineFiles = {
   async download(url: string, relativePath: string, cookieHeader: string): Promise<boolean> {
     try {
+      const allowedOrigin = getAllowedCustomOrigin()
       return await nativeDuo.downloadFile(
         url,
         relativePath,
-        getCookieHeaderForUrl(url, cookieHeader),
+        getCookieHeaderForUrl(url, cookieHeader, allowedOrigin),
+        allowedOrigin,
       )
     } catch {
       return false

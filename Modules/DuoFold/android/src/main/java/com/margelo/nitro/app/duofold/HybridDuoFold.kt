@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.duofold
 
 import android.util.Base64
+import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import java.net.HttpURLConnection
@@ -115,14 +116,14 @@ class HybridDuoFold : HybridDuoFoldSpec() {
 
   override fun setPrivacyBlurEnabled(enabled: Boolean) {}
 
-  override fun saveImageToPhotos(imageUrl: String, cookieHeader: String): Promise<String> =
+  override fun saveImageToPhotos(imageUrl: String, cookieHeader: String, allowedOrigin: String): Promise<String> =
     Promise.resolved("Not implemented on Android stub")
 
   override fun shareItem(content: String, isLocalFile: Boolean) {}
 
   override fun pickImageBase64(): Promise<String?> = Promise.resolved(null)
 
-  override fun downloadFile(url: String, relativePath: String, cookieHeader: String): Promise<Boolean> =
+  override fun downloadFile(url: String, relativePath: String, cookieHeader: String, allowedOrigin: String): Promise<Boolean> =
     Promise.resolved(false)
 
   override fun fetchScopedHttp(
@@ -131,7 +132,8 @@ class HybridDuoFold : HybridDuoFoldSpec() {
     contentType: String,
     accept: String,
     bodyBase64: String,
-    cookieHeader: String
+    cookieHeader: String,
+    allowedOrigin: String
   ): Promise<ScopedHttpResponse> = Promise.async {
     var currentUrl = URL(url)
     var currentMethod = if (method.isEmpty()) "GET" else method
@@ -153,7 +155,7 @@ class HybridDuoFold : HybridDuoFoldSpec() {
         if (accept.isNotEmpty()) {
           setRequestProperty("Accept", accept)
         }
-        if (cookieHeader.isNotEmpty() && allowsCookies(currentUrl)) {
+        if (cookieHeader.isNotEmpty() && allowsCookies(currentUrl, allowedOrigin)) {
           setRequestProperty("Cookie", cookieHeader)
         }
       }
@@ -179,7 +181,7 @@ class HybridDuoFold : HybridDuoFoldSpec() {
         val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
         return@async ScopedHttpResponse(
           status = status.toDouble(),
-          bodyBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+          body = ArrayBuffer.copy(bytes)
         )
       } finally {
         conn.disconnect()
@@ -188,16 +190,38 @@ class HybridDuoFold : HybridDuoFoldSpec() {
     throw IllegalStateException("Unreachable")
   }
 
-  private fun allowsCookies(url: URL): Boolean {
-    if (!url.protocol.equals("https", ignoreCase = true)) return false
-    val host = url.host?.lowercase() ?: return false
+  private fun normalizedHttpsOrigin(url: URL): Pair<String, Int>? {
+    if (!url.protocol.equals("https", ignoreCase = true)) return null
+    val host = url.host?.lowercase() ?: return null
     if (host.isEmpty() || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
-      return false
+      return null
     }
-    return host == "e-hentai.org" ||
+    val port = if (url.port == -1) 443 else url.port
+    return Pair(host, port)
+  }
+
+  private fun allowsCookies(url: URL, allowedOrigin: String): Boolean {
+    val target = normalizedHttpsOrigin(url) ?: return false
+    val host = target.first
+    if (host == "e-hentai.org" ||
       host.endsWith(".e-hentai.org") ||
       host == "exhentai.org" ||
       host.endsWith(".exhentai.org")
+    ) {
+      return true
+    }
+    val trimmed = allowedOrigin.trim()
+    if (trimmed.isNotEmpty()) {
+      try {
+        val custom = normalizedHttpsOrigin(URL(trimmed))
+        if (custom != null && target == custom) {
+          return true
+        }
+      } catch (_: Exception) {
+        return false
+      }
+    }
+    return false
   }
 
   override fun localFileExists(relativePath: String): Boolean = false

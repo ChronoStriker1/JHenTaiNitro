@@ -35,7 +35,7 @@ export interface IgneousResult {
 
 export interface ScopedHttpResponse {
   status: number
-  bodyBase64: string
+  body: ArrayBuffer
 }
 
 @iOS({ language: 'swift', implementation: { className: 'HybridDuoFold' } })
@@ -64,10 +64,10 @@ export declare class DuoFold extends HybridObject {
   openUrl(url: string): void
   authenticateUser(reason: string): Promise<boolean>
   setPrivacyBlurEnabled(enabled: boolean): void
-  saveImageToPhotos(imageUrl: string, cookieHeader: string): Promise<string>
+  saveImageToPhotos(imageUrl: string, cookieHeader: string, allowedOrigin: string): Promise<string>
   shareItem(content: string, isLocalFile: boolean): void
   pickImageBase64(): Promise<string | undefined>
-  downloadFile(url: string, relativePath: string, cookieHeader: string): Promise<boolean>
+  downloadFile(url: string, relativePath: string, cookieHeader: string, allowedOrigin: string): Promise<boolean>
   fetchScopedHttp(
     url: string,
     method: string,
@@ -75,6 +75,7 @@ export declare class DuoFold extends HybridObject {
     accept: string,
     bodyBase64: string,
     cookieHeader: string,
+    allowedOrigin: string,
   ): Promise<ScopedHttpResponse>
   localFileExists(relativePath: string): boolean
   readLocalFileBase64(relativePath: string): Promise<string | undefined>

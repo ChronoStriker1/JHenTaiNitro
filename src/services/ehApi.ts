@@ -1,4 +1,4 @@
-import { canSendCookiesToUrl, getCookieHeaderForUrl } from './cookiePolicy'
+import { canSendCookiesToUrl, getCookieHeaderForUrl, setAllowedCustomOrigin } from './cookiePolicy'
 import { fetchScopedHttp } from './duo'
 
 export interface GallerySummary {
@@ -258,6 +258,7 @@ let customOriginOverride = ''
 export function setCustomOrigin(origin: string) {
   const cleaned = origin.trim().replace(/\/+$/, '')
   customOriginOverride = cleaned
+  setAllowedCustomOrigin(cleaned)
 }
 
 function baseOrigin(useEx: boolean): string {
@@ -283,8 +284,8 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return out
 }
 
-function base64ToUtf8(base64: string): string {
-  return new TextDecoder().decode(base64ToUint8Array(base64))
+function decodeUtf8Buffer(buffer: ArrayBuffer): string {
+  return new TextDecoder().decode(new Uint8Array(buffer))
 }
 
 function utf8ToBase64(text: string): string {
@@ -294,20 +295,21 @@ function utf8ToBase64(text: string): string {
 async function fetchHtml(url: string, cookieHeader?: string): Promise<string> {
   const accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
   let text: string
-  if (canSendCookiesToUrl(url)) {
+  if (canSendCookiesToUrl(url, customOriginOverride)) {
     const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader)
+    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader, customOriginOverride)
     const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
     const res = await fetchScopedHttp({
       url,
       method: 'GET',
       accept,
       cookieHeader: fullCookie,
+      allowedOrigin: customOriginOverride,
     })
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Request failed (${res.status})`)
     }
-    text = base64ToUtf8(res.bodyBase64)
+    text = decodeUtf8Buffer(res.body)
   } else {
     const headers: Record<string, string> = {
       'User-Agent':
@@ -843,9 +845,9 @@ async function postFormHtml(
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&')
 
-  if (canSendCookiesToUrl(url)) {
+  if (canSendCookiesToUrl(url, customOriginOverride)) {
     const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader)
+    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader, customOriginOverride)
     const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
     const res = await fetchScopedHttp({
       url,
@@ -854,11 +856,12 @@ async function postFormHtml(
       accept,
       bodyBase64: utf8ToBase64(body),
       cookieHeader: fullCookie,
+      allowedOrigin: customOriginOverride,
     })
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Request failed (${res.status})`)
     }
-    return base64ToUtf8(res.bodyBase64)
+    return decodeUtf8Buffer(res.body)
   }
 
   const headers: Record<string, string> = {
@@ -1005,9 +1008,9 @@ async function postJsonApi(
   const apiUrl = `${origin}/api.php`
   const bodyText = JSON.stringify(payload)
 
-  if (canSendCookiesToUrl(apiUrl)) {
+  if (canSendCookiesToUrl(apiUrl, customOriginOverride)) {
     const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(apiUrl, cookieHeader)
+    const scopedCookie = getCookieHeaderForUrl(apiUrl, cookieHeader, customOriginOverride)
     const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
     const res = await fetchScopedHttp({
       url: apiUrl,
@@ -1016,11 +1019,12 @@ async function postJsonApi(
       accept: 'application/json',
       bodyBase64: utf8ToBase64(bodyText),
       cookieHeader: fullCookie,
+      allowedOrigin: customOriginOverride,
     })
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`API request failed (${res.status})`)
     }
-    return JSON.parse(base64ToUtf8(res.bodyBase64))
+    return JSON.parse(decodeUtf8Buffer(res.body))
   }
 
   const headers: Record<string, string> = {
@@ -1350,9 +1354,9 @@ export async function searchByImageBase64(params: {
     : 'https://upld.e-hentai.org/image_lookup.php'
   const contentType = `multipart/form-data; boundary=${boundary}`
 
-  if (canSendCookiesToUrl(endpoint)) {
+  if (canSendCookiesToUrl(endpoint, customOriginOverride)) {
     const baseCookies = 'nw=1; sl=dm_2'
-    const scopedCookie = getCookieHeaderForUrl(endpoint, params.cookieHeader)
+    const scopedCookie = getCookieHeaderForUrl(endpoint, params.cookieHeader, customOriginOverride)
     const fullCookie = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
     const res = await fetchScopedHttp({
       url: endpoint,
@@ -1360,11 +1364,12 @@ export async function searchByImageBase64(params: {
       contentType,
       bodyBase64: uint8ArrayToBase64(body),
       cookieHeader: fullCookie,
+      allowedOrigin: customOriginOverride,
     })
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Image search failed (${res.status})`)
     }
-    return parseGalleryListHtml(base64ToUtf8(res.bodyBase64))
+    return parseGalleryListHtml(decodeUtf8Buffer(res.body))
   }
 
   const headers: Record<string, string> = {
