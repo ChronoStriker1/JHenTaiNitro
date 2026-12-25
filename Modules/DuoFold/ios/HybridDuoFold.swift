@@ -15,6 +15,8 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   private var callback: (any Callback<ScreenMetrics, Void>)?
   private var scrollEndCallback: (any Callback<(), Void>)?
   private var scrollPollTimer: Timer?
+  private weak var scrollEndController: UIViewController?
+  private weak var scrollEndScrollView: UIScrollView?
   private var lastScrollTriggerTime: TimeInterval = 0
   private var scrollDirCallback: (any Callback<String, Void>)?
   private var scrollDirTimer: Timer?
@@ -177,6 +179,9 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.scrollPollTimer?.invalidate()
+      let topVC = self.activeWindow().flatMap { self.activeVisibleViewController(in: $0) }
+      self.scrollEndController = topVC
+      self.scrollEndScrollView = topVC.flatMap { self.primaryVerticalScrollView(in: $0.view) }
       let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated {
           self?.checkScrollNearBottom()
@@ -192,6 +197,8 @@ final class HybridDuoFold: HybridDuoFoldSpec {
     DispatchQueue.main.async { [weak self] in
       self?.scrollPollTimer?.invalidate()
       self?.scrollPollTimer = nil
+      self?.scrollEndController = nil
+      self?.scrollEndScrollView = nil
     }
   }
 
@@ -247,15 +254,10 @@ final class HybridDuoFold: HybridDuoFoldSpec {
           guard let parsed = URL(string: imageUrl) else {
             return "Error: Invalid image URL."
           }
-          var req = URLRequest(url: parsed)
-          req.setValue(
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-            forHTTPHeaderField: "User-Agent"
+          let (fetched, response) = try await EHCookiePolicy.fetchData(
+            url: parsed,
+            cookieHeader: cookieHeader
           )
-          if !cookieHeader.isEmpty {
-            req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-          }
-          let (fetched, response) = try await URLSession.shared.data(for: req)
           if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             return "Error: Failed to download image (HTTP \(http.statusCode))."
           }
@@ -499,32 +501,76 @@ final class HybridDuoFold: HybridDuoFoldSpec {
   }
 
   @MainActor
+  private func activeVisibleViewController(in window: UIWindow) -> UIViewController? {
+    guard var current = window.rootViewController else { return nil }
+    while true {
+      if let presented = current.presentedViewController, !presented.isBeingDismissed {
+        current = presented
+      } else if let nav = current as? UINavigationController, let visible = nav.visibleViewController {
+        current = visible
+      } else if let tab = current as? UITabBarController, let selected = tab.selectedViewController {
+        current = selected
+      } else if let childContainer = current.children.last(where: {
+        ($0 is UINavigationController || $0 is UITabBarController) &&
+        $0.viewIfLoaded?.window === window &&
+        !($0.viewIfLoaded?.isHidden ?? true) &&
+        ($0.viewIfLoaded?.alpha ?? 0) >= 0.01
+      }) {
+        current = childContainer
+      } else {
+        break
+      }
+    }
+    return current
+  }
+
+  @MainActor
+  private func isEffectivelyVisible(_ view: UIView, in window: UIWindow) -> Bool {
+    guard view.window === window else { return false }
+    var current: UIView? = view
+    while let v = current {
+      if v.isHidden || v.alpha < 0.01 { return false }
+      if v === window { return true }
+      current = v.superview
+    }
+    return false
+  }
+
+  @MainActor
   private func checkScrollNearBottom() {
     guard let callback = scrollEndCallback, let window = activeWindow() else { return }
     let now = Date().timeIntervalSince1970
     if now - lastScrollTriggerTime < 0.8 { return }
-    if hasVisibleScrollViewNearBottom(in: window, threshold: 700) {
+    guard let topVC = activeVisibleViewController(in: window) else { return }
+    if scrollEndController == nil {
+      scrollEndController = topVC
+    }
+    guard let boundVC = scrollEndController, topVC === boundVC else { return }
+    let targetScrollView: UIScrollView?
+    if let boundSV = scrollEndScrollView,
+       boundSV.window === window,
+       boundSV.isDescendant(of: boundVC.view) {
+      targetScrollView = boundSV
+    } else {
+      let resolved = primaryVerticalScrollView(in: boundVC.view)
+      scrollEndScrollView = resolved
+      targetScrollView = resolved
+    }
+    guard let sv = targetScrollView else { return }
+    if isScrollViewNearBottom(sv, in: window, threshold: 700) {
       lastScrollTriggerTime = now
       try? callback.callSync()
     }
   }
 
   @MainActor
-  private func hasVisibleScrollViewNearBottom(in view: UIView, threshold: CGFloat) -> Bool {
-    if view.isHidden || view.alpha < 0.01 { return false }
-    if view is WKWebView { return false }
-    if let sv = view as? UIScrollView {
-      let visibleHeight = sv.bounds.height
-      let contentHeight = sv.contentSize.height
-      if visibleHeight > 200 && contentHeight > visibleHeight + 100 {
-        let bottomEdge = sv.contentOffset.y + visibleHeight
-        if bottomEdge >= contentHeight - threshold {
-          return true
-        }
-      }
-    }
-    for sub in view.subviews {
-      if hasVisibleScrollViewNearBottom(in: sub, threshold: threshold) {
+  private func isScrollViewNearBottom(_ sv: UIScrollView, in window: UIWindow, threshold: CGFloat) -> Bool {
+    if !isEffectivelyVisible(sv, in: window) { return false }
+    let visibleHeight = sv.bounds.height
+    let contentHeight = sv.contentSize.height
+    if visibleHeight > 200 && contentHeight > visibleHeight + 100 {
+      let bottomEdge = sv.contentOffset.y + visibleHeight
+      if bottomEdge >= contentHeight - threshold {
         return true
       }
     }
@@ -917,7 +963,11 @@ private final class CookieCapturingDelegate: NSObject, URLSessionTaskDelegate {
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
     collect(from: response)
-    completionHandler(request)
+    var nextRequest = request
+    if !EHCookiePolicy.allowsCookies(for: nextRequest.url) {
+      nextRequest.setValue(nil, forHTTPHeaderField: "Cookie")
+    }
+    completionHandler(nextRequest)
   }
 }
 
@@ -1591,6 +1641,74 @@ private final class EHWebAuthViewController: UIViewController, WKNavigationDeleg
   }
 }
 
+private enum EHCookiePolicy {
+  private static let allowedDomains = ["e-hentai.org", "exhentai.org"]
+  private static let userAgent =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+
+  static func allowsCookies(for url: URL?) -> Bool {
+    guard let url,
+          url.scheme?.lowercased() == "https",
+          let rawHost = url.host?.lowercased(),
+          !rawHost.isEmpty,
+          !rawHost.hasPrefix("."),
+          !rawHost.hasSuffix("."),
+          !rawHost.contains("..") else {
+      return false
+    }
+    return allowedDomains.contains { domain in
+      rawHost == domain || rawHost.hasSuffix(".\(domain)")
+    }
+  }
+
+  static func fetchData(
+    url: URL,
+    cookieHeader: String,
+    timeout: TimeInterval = 30
+  ) async throws -> (Data, URLResponse) {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieAcceptPolicy = .never
+    config.httpShouldSetCookies = false
+    config.httpCookieStorage = nil
+    config.timeoutIntervalForRequest = timeout
+    let delegate = SafeCookieRedirectDelegate(cookieHeader: cookieHeader)
+    let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+
+    var req = URLRequest(url: url)
+    req.timeoutInterval = timeout
+    req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+    if !cookieHeader.isEmpty && allowsCookies(for: url) {
+      req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+    }
+    return try await session.data(for: req)
+  }
+}
+
+private final class SafeCookieRedirectDelegate: NSObject, URLSessionTaskDelegate {
+  private let cookieHeader: String
+
+  init(cookieHeader: String) {
+    self.cookieHeader = cookieHeader
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    var nextRequest = request
+    if !cookieHeader.isEmpty && EHCookiePolicy.allowsCookies(for: nextRequest.url) {
+      nextRequest.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+    } else {
+      nextRequest.setValue(nil, forHTTPHeaderField: "Cookie")
+    }
+    completionHandler(nextRequest)
+  }
+}
+
 private enum DuoOfflineFileStore {
   private static let folderName = "JHenTaiDownloads"
 
@@ -1637,16 +1755,11 @@ private enum DuoOfflineFileStore {
       if !FileManager.default.fileExists(atPath: parent.path) {
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
       }
-      var req = URLRequest(url: remoteUrl)
-      req.timeoutInterval = 30
-      req.setValue(
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-        forHTTPHeaderField: "User-Agent"
+      let (data, response) = try await EHCookiePolicy.fetchData(
+        url: remoteUrl,
+        cookieHeader: cookieHeader,
+        timeout: 30
       )
-      if !cookieHeader.isEmpty {
-        req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-      }
-      let (data, response) = try await URLSession.shared.data(for: req)
       if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
         return false
       }

@@ -1,3 +1,5 @@
+import { canSendCookiesToUrl, getCookieHeaderForUrl } from './cookiePolicy'
+
 export interface GallerySummary {
   gid: number
   token: string
@@ -270,9 +272,11 @@ async function fetchHtml(url: string, cookieHeader?: string): Promise<string> {
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   }
-  // Force extended/compact list with inline thumbnails + skip adult warning cookie
-  const baseCookies = 'nw=1; sl=dm_2'
-  headers['Cookie'] = cookieHeader ? `${baseCookies}; ${cookieHeader}` : baseCookies
+  if (canSendCookiesToUrl(url, customOriginOverride)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader, customOriginOverride)
+    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+  }
 
   const res = await fetch(url, { headers })
   if (!res.ok) {
@@ -794,8 +798,11 @@ async function postFormHtml(
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'Content-Type': 'application/x-www-form-urlencoded',
   }
-  const baseCookies = 'nw=1; sl=dm_2'
-  headers['Cookie'] = cookieHeader ? `${baseCookies}; ${cookieHeader}` : baseCookies
+  if (canSendCookiesToUrl(url, customOriginOverride)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(url, cookieHeader, customOriginOverride)
+    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+  }
   const body = Object.entries(form)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&')
@@ -941,10 +948,14 @@ async function postJsonApi(
     'Content-Type': 'application/json',
     Accept: 'application/json',
   }
-  const baseCookies = 'nw=1; sl=dm_2'
-  headers['Cookie'] = cookieHeader ? `${baseCookies}; ${cookieHeader}` : baseCookies
+  const apiUrl = `${origin}/api.php`
+  if (canSendCookiesToUrl(apiUrl, customOriginOverride)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(apiUrl, cookieHeader, customOriginOverride)
+    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+  }
 
-  const res = await fetch(`${origin}/api.php`, {
+  const res = await fetch(apiUrl, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -1268,8 +1279,11 @@ export async function searchByImageBase64(params: {
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
     'Content-Type': `multipart/form-data; boundary=${boundary}`,
   }
-  const baseCookies = 'nw=1; sl=dm_2'
-  headers['Cookie'] = params.cookieHeader ? `${baseCookies}; ${params.cookieHeader}` : baseCookies
+  if (canSendCookiesToUrl(endpoint, customOriginOverride)) {
+    const baseCookies = 'nw=1; sl=dm_2'
+    const scopedCookie = getCookieHeaderForUrl(endpoint, params.cookieHeader, customOriginOverride)
+    headers['Cookie'] = scopedCookie ? `${baseCookies}; ${scopedCookie}` : baseCookies
+  }
 
   const res = await fetch(endpoint, { method: 'POST', headers, body })
   if (!res.ok) {

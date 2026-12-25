@@ -6,6 +6,7 @@ import {
   type LoginCookieResult,
   type ScreenMetrics,
 } from 'app-duofold'
+import { getCookieHeaderForUrl } from './cookiePolicy'
 
 const nativeDuo = new DuoFold()
 
@@ -178,7 +179,10 @@ export function setPrivacyBlurEnabled(enabled: boolean): void {
 
 export async function saveImageToPhotos(imageUrl: string, cookieHeader: string): Promise<string> {
   try {
-    return await nativeDuo.saveImageToPhotos(imageUrl, cookieHeader)
+    return await nativeDuo.saveImageToPhotos(
+      imageUrl,
+      getCookieHeaderForUrl(imageUrl, cookieHeader),
+    )
   } catch (e) {
     return `Error: ${e instanceof Error ? e.message : String(e)}`
   }
@@ -203,7 +207,11 @@ export async function pickImageBase64(): Promise<string | undefined> {
 export const nativeOfflineFiles = {
   async download(url: string, relativePath: string, cookieHeader: string): Promise<boolean> {
     try {
-      return await nativeDuo.downloadFile(url, relativePath, cookieHeader)
+      return await nativeDuo.downloadFile(
+        url,
+        relativePath,
+        getCookieHeaderForUrl(url, cookieHeader),
+      )
     } catch {
       return false
     }

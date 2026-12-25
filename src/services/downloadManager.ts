@@ -1,3 +1,4 @@
+import { getCookieHeaderForUrl } from './cookiePolicy'
 import { nativeOfflineFiles } from './duo'
 import {
   fetchGalleryDetail,
@@ -45,7 +46,11 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
     // 1. Download cover if not already saved locally
     const coverRel = `${gid}/cover.jpg`
     if (record.coverUrl && !nativeOfflineFiles.exists(coverRel)) {
-      const ok = await nativeOfflineFiles.download(record.coverUrl, coverRel, cookieHeader)
+      const ok = await nativeOfflineFiles.download(
+        record.coverUrl,
+        coverRel,
+        getCookieHeaderForUrl(record.coverUrl, cookieHeader),
+      )
       if (ok) {
         patchOfflineGallery(gid, { localCoverPath: coverRel })
       }
@@ -129,7 +134,11 @@ async function runDownloadLoop(gid: number, seedDetail?: GalleryDetail): Promise
             loadOriginal: settings.downloadOriginalByDefault,
             forceReload: attempt > 0,
           })
-          downloaded = await nativeOfflineFiles.download(imgUrl, relPath, cookieHeader)
+          downloaded = await nativeOfflineFiles.download(
+            imgUrl,
+            relPath,
+            getCookieHeaderForUrl(imgUrl, cookieHeader),
+          )
         } catch {
           downloaded = false
         }

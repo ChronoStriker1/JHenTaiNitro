@@ -1,4 +1,5 @@
 import { ImageLoader, type Image as NativeImage } from 'nitro-ui-renderer/hybrids'
+import { getCookieHeaderForUrl } from './cookiePolicy'
 import { nativeOfflineFiles } from './duo'
 import type { GalleryPageThumb } from './ehApi'
 
@@ -106,8 +107,9 @@ export function getRemoteImageLoader(url: string): ImageLoader {
         'User-Agent':
           'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
       }
-      if (activeCookieHeader) {
-        headers['Cookie'] = activeCookieHeader
+      const cookieForUrl = getCookieHeaderForUrl(url, activeCookieHeader)
+      if (cookieForUrl) {
+        headers['Cookie'] = cookieForUrl
       }
       let lastErr: unknown
       for (let attempt = 0; attempt <= maxImageRetries; attempt++) {
