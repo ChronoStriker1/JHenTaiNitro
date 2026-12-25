@@ -18,6 +18,16 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "0.3.2",
+          "buildVersion": "8",
+          "date": "2026-12-25T16:30:41Z",
+          "localizedDescription": "Login cookie leak fix, plus reader, download and browsing fixes.\n\n- Login Cookies: E-Hentai cookies are now sent only to E-Hentai and ExHentai, and are dropped when a request redirects to another site\n- Reader: fixed paging and retry loops, Webtoon thumbnails, page position and jumps, and slow pinch zoom\n- Downloads: fixed downloads that raced each other or left files behind, and saved download records are safer\n- Saving: GIFs are saved to Photos correctly\n- Browse, Details, Filters, Bookmarks and Settings: many smaller fixes, including tag block rules and custom site links",
+          "downloadURL": "https://github.com/ChronoStriker1/JHenTaiNitro/releases/download/v0.3.2/JHenTaiNitro-0.3.2.ipa",
+          "size": 16410623,
+          "sha256": "e1ee3f0c515208d9e653c883bd7c77500b9766338f3f25fa915165b68fb090b2",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.3.1",
           "buildVersion": "7",
           "date": "2026-12-02T03:38:00Z",
