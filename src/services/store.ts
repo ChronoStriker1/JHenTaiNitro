@@ -63,6 +63,7 @@ export interface OfflineGalleryRecord {
   error?: string
   addedAt: number
   pagePaths: Record<number, string>
+  pageUrls?: Record<number, string>
   tags: string[]
   tagsByNamespace: Record<string, string[]>
 }
@@ -189,10 +190,42 @@ function buildCookieHeader(s: AppSettings): string {
   return parts.join('; ')
 }
 
-const loadedSettings: AppSettings = {
-  ...DEFAULT_SETTINGS,
-  ...nativeStorage.getJson<Partial<AppSettings>>('settings', {}),
+export function mergeLoadedSettings(raw: Partial<AppSettings>): AppSettings {
+  const merged: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+  }
+  if (raw.tapZonePreset === undefined && raw.invertTapZones === true) {
+    merged.tapZonePreset = 'inverted'
+  }
+  if (merged.tapZonePreset === 'inverted') {
+    merged.invertTapZones = true
+  } else if (raw.tapZonePreset !== undefined && raw.invertTapZones === undefined) {
+    merged.invertTapZones = false
+  }
+  return merged
 }
+
+export function toGallerySummary(gallery: GallerySummary): GallerySummary {
+  return {
+    gid: gallery.gid,
+    token: gallery.token,
+    url: gallery.url,
+    title: gallery.title,
+    category: gallery.category,
+    coverUrl: gallery.coverUrl,
+    uploader: gallery.uploader,
+    publishTime: gallery.publishTime,
+    pageCount: gallery.pageCount,
+    rating: gallery.rating,
+    ...(gallery.language !== undefined ? { language: gallery.language } : {}),
+    tags: Array.isArray(gallery.tags) ? [...gallery.tags] : [],
+  }
+}
+
+const loadedSettings: AppSettings = mergeLoadedSettings(
+  nativeStorage.getJson<Partial<AppSettings>>('settings', {}),
+)
 
 // Recover any interrupted downloads from a previous app session as 'paused'
 const loadedOffline = nativeStorage
@@ -209,7 +242,7 @@ let state: StoreState = {
     nativeStorage.getJson<Partial<SearchFilters> & { language?: string }>('filters', {}),
   ),
   history: nativeStorage.getJson<HistoryItem[]>('history', []),
-  bookmarks: nativeStorage.getJson<GallerySummary[]>('bookmarks', []),
+  bookmarks: nativeStorage.getJson<GallerySummary[]>('bookmarks', []).map(toGallerySummary),
   readProgress: nativeStorage.getJson<Record<string, number>>('readProgress', {}),
   searchHistory: nativeStorage.getJson<string[]>('searchHistory', []),
   quickSearches: nativeStorage.getJson<QuickSearchPreset[]>('quickSearches', []),
@@ -256,21 +289,31 @@ export function hasLoggedIn(s: AppSettings = state.settings): boolean {
 }
 
 export function updateSettings(patch: Partial<AppSettings>): void {
-  const next = { ...state.settings, ...patch }
+  const syncedPatch: Partial<AppSettings> = { ...patch }
+  if (patch.tapZonePreset !== undefined && patch.invertTapZones === undefined) {
+    syncedPatch.invertTapZones = patch.tapZonePreset === 'inverted'
+  } else if (patch.invertTapZones !== undefined && patch.tapZonePreset === undefined) {
+    syncedPatch.tapZonePreset = patch.invertTapZones
+      ? 'inverted'
+      : state.settings.tapZonePreset === 'inverted'
+        ? 'standard'
+        : state.settings.tapZonePreset
+  }
+  const next = { ...state.settings, ...syncedPatch }
   state = { ...state, settings: next }
   nativeStorage.setJson('settings', next)
   setImageCookieHeader(buildCookieHeader(next))
-  if (patch.themeMode !== undefined) {
-    setAppearanceMode(patch.themeMode)
+  if (syncedPatch.themeMode !== undefined) {
+    setAppearanceMode(syncedPatch.themeMode)
   }
-  if (patch.privacyBlurEnabled !== undefined) {
-    setPrivacyBlurEnabled(patch.privacyBlurEnabled)
+  if (syncedPatch.privacyBlurEnabled !== undefined) {
+    setPrivacyBlurEnabled(syncedPatch.privacyBlurEnabled)
   }
-  if (patch.customDomain !== undefined) {
-    setCustomOrigin(patch.customDomain)
+  if (syncedPatch.customDomain !== undefined) {
+    setCustomOrigin(syncedPatch.customDomain)
   }
-  if (patch.imageLoadRetries !== undefined) {
-    setMaxImageRetries(patch.imageLoadRetries)
+  if (syncedPatch.imageLoadRetries !== undefined) {
+    setMaxImageRetries(syncedPatch.imageLoadRetries)
   }
   emit()
 }
@@ -280,11 +323,15 @@ export function resetPreferences(): void {
   updateSettings({
     ...DEFAULT_SETTINGS,
     useExHentai: s.useExHentai,
+    redirectToEhOnFallback: s.redirectToEhOnFallback,
     userName: s.userName,
     ipbMemberId: s.ipbMemberId,
     ipbPassHash: s.ipbPassHash,
     igneous: s.igneous,
     sk: s.sk,
+    appLockEnabled: s.appLockEnabled,
+    privacyBlurEnabled: s.privacyBlurEnabled,
+    customDomain: s.customDomain,
   })
 }
 
@@ -327,7 +374,7 @@ export function logoutAccount(): void {
 
 export function recordHistory(gallery: GallerySummary): void {
   const filtered = state.history.filter((h) => h.gid !== gallery.gid)
-  const item: HistoryItem = { ...gallery, lastReadAt: Date.now() }
+  const item: HistoryItem = { ...toGallerySummary(gallery), lastReadAt: Date.now() }
   const next = [item, ...filtered].slice(0, 60)
   state = { ...state, history: next }
   nativeStorage.setJson('history', next)
@@ -351,7 +398,7 @@ export function toggleBookmark(gallery: GallerySummary): boolean {
   const exists = state.bookmarks.some((b) => b.gid === gallery.gid)
   const next = exists
     ? state.bookmarks.filter((b) => b.gid !== gallery.gid)
-    : [gallery, ...state.bookmarks]
+    : [toGallerySummary(gallery), ...state.bookmarks]
   state = { ...state, bookmarks: next }
   nativeStorage.setJson('bookmarks', next)
   emit()
@@ -443,26 +490,41 @@ export function removeBlockRule(id: string): void {
   emit()
 }
 
+function matchesTagRule(tag: string, needle: string): boolean {
+  const lowerTag = tag.toLowerCase()
+  if (needle.includes(':')) {
+    if (needle.endsWith(':')) {
+      return lowerTag.startsWith(needle)
+    }
+    return lowerTag === needle
+  }
+  const colon = lowerTag.indexOf(':')
+  const tagName = colon >= 0 ? lowerTag.slice(colon + 1) : lowerTag
+  return tagName.includes(needle)
+}
+
 export function isGalleryBlocked(gallery: GallerySummary, rules: LocalBlockRule[]): boolean {
   for (const rule of rules) {
     if (!rule.enabled || !rule.pattern.trim()) continue
-    const haystacks: string[] = []
-    if (rule.target === 'title' || rule.target === 'any') haystacks.push(gallery.title)
-    if (rule.target === 'uploader' || rule.target === 'any') haystacks.push(gallery.uploader)
-    if (rule.target === 'tag' || rule.target === 'any') haystacks.push(...gallery.tags)
+    const textHaystacks: string[] = []
+    if (rule.target === 'title' || rule.target === 'any') textHaystacks.push(gallery.title)
+    if (rule.target === 'uploader' || rule.target === 'any') textHaystacks.push(gallery.uploader)
+    const checkTags = rule.target === 'tag' || rule.target === 'any'
 
     if (rule.isRegex) {
       try {
         const re = new RegExp(rule.pattern, 'i')
-        if (haystacks.some((h) => re.test(h))) return true
+        if (textHaystacks.some((h) => re.test(h))) return true
+        if (checkTags && gallery.tags.some((t) => re.test(t))) return true
       } catch {
-        // invalid regex -> fallback to substring
         const needle = rule.pattern.toLowerCase()
-        if (haystacks.some((h) => h.toLowerCase().includes(needle))) return true
+        if (textHaystacks.some((h) => h.toLowerCase().includes(needle))) return true
+        if (checkTags && gallery.tags.some((t) => matchesTagRule(t, needle))) return true
       }
     } else {
       const needle = rule.pattern.toLowerCase()
-      if (haystacks.some((h) => h.toLowerCase().includes(needle))) return true
+      if (textHaystacks.some((h) => h.toLowerCase().includes(needle))) return true
+      if (checkTags && gallery.tags.some((t) => matchesTagRule(t, needle))) return true
     }
   }
   return false
@@ -515,7 +577,17 @@ export function removeOfflineGallery(gid: number): void {
   emit()
 }
 
+const beforeClearOfflineListeners = new Set<() => void>()
+
+export function registerBeforeClearOfflineGalleries(listener: () => void): () => void {
+  beforeClearOfflineListeners.add(listener)
+  return () => beforeClearOfflineListeners.delete(listener)
+}
+
 export function clearAllOfflineGalleries(): void {
+  for (const fn of beforeClearOfflineListeners) {
+    fn()
+  }
   nativeOfflineFiles.deleteDirectory('')
   state = { ...state, offlineGalleries: [] }
   nativeStorage.setJson('offlineGalleries', [])
@@ -531,8 +603,8 @@ export function offlineRecordToDetail(record: OfflineGalleryRecord): GalleryDeta
     const localPath = record.pagePaths[idx]
     return {
       index: idx,
-      pageUrl: `${record.url}?p=${idx}`,
-      thumbUrl: localPath ? `local://${localPath}` : record.coverUrl,
+      pageUrl: record.pageUrls?.[idx] ?? '',
+      thumbUrl: localPath ? `local://${localPath}` : '',
     }
   })
   return {
